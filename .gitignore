@@ -1,0 +1,7 @@
+arm/
+x86/
+outputs/
+*.bar
+*.log
+*.tmp
+*.bak

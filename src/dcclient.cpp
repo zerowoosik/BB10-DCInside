@@ -1,0 +1,521 @@
+#include "dcclient.hpp"
+
+#include <bb/data/JsonDataAccess>
+
+#include <QDateTime>
+#include <QNetworkCookieJar>
+#include <QNetworkRequest>
+#include <QRegExp>
+#include <QSettings>
+#include <QStringList>
+#include <QSslConfiguration>
+#include <QSslSocket>
+#include <QTextCodec>
+#include <QUrl>
+
+using namespace bb::data;
+
+static const char *kUserAgent =
+        "Mozilla/5.0 (BB10; Touch) AppleWebKit/537.10+ "
+        "(KHTML, like Gecko) Version/10.3 Mobile Safari/537.10+ DCInsideNative/0.1";
+
+DcClient::DcClient(QObject *parent) :
+        QObject(parent),
+        m_loading(false)
+{
+    m_network.setCookieJar(new QNetworkCookieJar(this));
+}
+
+void DcClient::searchGalleries(const QString &keyword)
+{
+    const QString trimmed = keyword.trimmed();
+    if (trimmed.isEmpty()) {
+        emit statusChanged("Enter a search word.");
+        return;
+    }
+
+    const QString url = QString("https://search.dcinside.com/autocomplete?callback=dc&q=gallery&t=%1&k=%2")
+            .arg(QDateTime::currentMSecsSinceEpoch())
+            .arg(encodeDcKeyword(trimmed));
+    get(QUrl(url), SearchRequest);
+}
+
+void DcClient::openGallery(const QString &id, const QString &type, const QString &name)
+{
+    m_currentGalleryId = id.trimmed();
+    m_currentGalleryType = type.trimmed().isEmpty() ? QString("G") : type.trimmed();
+    m_currentGalleryName = name.trimmed().isEmpty() ? m_currentGalleryId : name.trimmed();
+
+    if (m_currentGalleryId.isEmpty()) {
+        emit statusChanged("Gallery ID is empty.");
+        return;
+    }
+
+    addRecentGallery(m_currentGalleryId, m_currentGalleryType, m_currentGalleryName);
+    get(QUrl("https://gall.dcinside.com" + galleryListPath(m_currentGalleryId, m_currentGalleryType)),
+        GalleryRequest);
+}
+
+void DcClient::openPost(const QString &no, const QString &title)
+{
+    if (m_currentGalleryId.isEmpty() || no.isEmpty()) {
+        return;
+    }
+
+    m_pendingPostNo = no;
+    m_pendingPostTitle = title;
+    QString path = galleryListPath(m_currentGalleryId, m_currentGalleryType);
+    path.replace("lists/", "view/");
+    path += "&no=" + QString::fromLatin1(QUrl::toPercentEncoding(no)) + "&page=1";
+    get(QUrl("https://gall.dcinside.com" + path), ArticleRequest);
+}
+
+void DcClient::refreshCurrentGallery()
+{
+    if (!m_currentGalleryId.isEmpty()) {
+        openGallery(m_currentGalleryId, m_currentGalleryType, m_currentGalleryName);
+    }
+}
+
+QVariantList DcClient::recentGalleries() const
+{
+    QSettings settings;
+    QVariantList result;
+    const int size = settings.beginReadArray("recentGalleries");
+    for (int i = 0; i < size; ++i) {
+        settings.setArrayIndex(i);
+        QVariantMap item;
+        item["id"] = settings.value("id").toString();
+        item["type"] = settings.value("type", "G").toString();
+        item["name"] = settings.value("name").toString();
+        if (!item["id"].toString().isEmpty()) {
+            result << item;
+        }
+    }
+    settings.endArray();
+    return result;
+}
+
+void DcClient::rememberGallery(const QString &id, const QString &type, const QString &name)
+{
+    const QString galleryId = id.trimmed();
+    if (galleryId.isEmpty()) {
+        return;
+    }
+
+    const QString galleryType = type.trimmed().isEmpty() ? QString("G") : type.trimmed();
+    const QString galleryName = name.trimmed().isEmpty() ? galleryId : name.trimmed();
+    addRecentGallery(galleryId, galleryType, galleryName);
+}
+
+QNetworkReply *DcClient::get(const QUrl &url, RequestKind kind)
+{
+    QNetworkRequest request(url);
+    request.setRawHeader("User-Agent", kUserAgent);
+    request.setRawHeader("Accept", "text/html,application/json,*/*");
+    request.setRawHeader("Accept-Language", "ko-KR,ko;q=0.9,en;q=0.6");
+    applySslConfiguration(&request);
+
+    QNetworkReply *reply = m_network.get(request);
+    reply->setProperty("kind", kind);
+    connect(reply, SIGNAL(finished()), this, SLOT(onReplyFinished()));
+    connect(reply, SIGNAL(sslErrors(QList<QSslError>)), this, SLOT(onSslErrors(QList<QSslError>)));
+    setLoading(true);
+    return reply;
+}
+
+QNetworkReply *DcClient::post(const QUrl &url, const QByteArray &body, RequestKind kind, const QString &referer)
+{
+    QNetworkRequest request(url);
+    request.setRawHeader("User-Agent", kUserAgent);
+    request.setRawHeader("Accept", "application/json,text/javascript,*/*;q=0.01");
+    request.setRawHeader("Accept-Language", "ko-KR,ko;q=0.9,en;q=0.6");
+    request.setRawHeader("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+    request.setRawHeader("X-Requested-With", "XMLHttpRequest");
+    request.setRawHeader("Referer", referer.toUtf8());
+    applySslConfiguration(&request);
+
+    QNetworkReply *reply = m_network.post(request, body);
+    reply->setProperty("kind", kind);
+    connect(reply, SIGNAL(finished()), this, SLOT(onReplyFinished()));
+    connect(reply, SIGNAL(sslErrors(QList<QSslError>)), this, SLOT(onSslErrors(QList<QSslError>)));
+    setLoading(true);
+    return reply;
+}
+
+void DcClient::applySslConfiguration(QNetworkRequest *request) const
+{
+    QSslConfiguration ssl = QSslConfiguration::defaultConfiguration();
+    ssl.setProtocol(QSsl::SecureProtocols);
+    ssl.setPeerVerifyMode(QSslSocket::VerifyPeer);
+    request->setSslConfiguration(ssl);
+}
+
+void DcClient::onReplyFinished()
+{
+    QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+    if (!reply) {
+        return;
+    }
+
+    const RequestKind kind = static_cast<RequestKind>(reply->property("kind").toInt());
+    const QByteArray bytes = reply->readAll();
+
+    if (reply->error() != QNetworkReply::NoError) {
+        const QString sslErrorText = reply->property("sslErrorText").toString();
+        emit statusChanged(sslErrorText.isEmpty()
+                ? QString("Network error: " + reply->errorString())
+                : QString(sslErrorText + "\nNetwork error: " + reply->errorString()));
+        reply->deleteLater();
+        setLoading(false);
+        return;
+    }
+
+    if (kind == SearchRequest) {
+        handleSearch(bytes);
+    } else if (kind == GalleryRequest) {
+        handleGallery(bytes, reply);
+    } else if (kind == ArticleRequest) {
+        handleArticle(bytes, reply);
+    } else if (kind == CommentRequest) {
+        handleComments(bytes, reply);
+    }
+
+    reply->deleteLater();
+    setLoading(false);
+}
+
+void DcClient::onSslErrors(const QList<QSslError> &errors)
+{
+    QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+    QStringList messages;
+    for (int i = 0; i < errors.size(); ++i) {
+        messages << errors.at(i).errorString();
+    }
+
+    const QString host = reply ? reply->url().host() : QString("unknown host");
+    const QString text = QString("SSL error on %1: %2")
+            .arg(host)
+            .arg(messages.isEmpty() ? QString("no detail") : messages.join("; "));
+
+    if (reply) {
+        reply->setProperty("sslErrorText", text);
+    }
+    emit statusChanged(text);
+}
+
+void DcClient::handleSearch(const QByteArray &bytes)
+{
+    QString text = QString::fromUtf8(bytes);
+    const int open = text.indexOf('(');
+    const int close = text.lastIndexOf(')');
+    if (open >= 0 && close > open) {
+        text = text.mid(open + 1, close - open - 1);
+    }
+
+    JsonDataAccess json;
+    const QVariant root = json.loadFromBuffer(text.toUtf8());
+    const QVariantMap rootMap = root.toMap();
+    const QVariantMap galleries = rootMap.value("gallery").toMap();
+    QVariantList result;
+
+    QVariantMap::const_iterator it = galleries.constBegin();
+    for (; it != galleries.constEnd(); ++it) {
+        bool ok = false;
+        it.key().toInt(&ok);
+        if (!ok) {
+            continue;
+        }
+
+        const QVariantMap source = it.value().toMap();
+        QVariantMap item;
+        item["id"] = source.value("name").toString();
+        item["name"] = source.value("ko_name").toString();
+        item["type"] = source.value("gall_type", "G").toString();
+        item["posts"] = source.value("total_post").toString();
+        item["rank"] = source.value("rank").toString();
+        item["link"] = source.value("link").toString();
+        result << item;
+    }
+
+    emit gallerySearchReady(result);
+    emit statusChanged(result.isEmpty() ? QString("No search results.") : QString());
+}
+
+void DcClient::handleGallery(const QByteArray &bytes, QNetworkReply *reply)
+{
+    QTextCodec *codec = QTextCodec::codecForName("UTF-8");
+    const QString html = codec->toUnicode(bytes);
+    const QVariantList posts = parsePosts(html);
+
+    if (posts.isEmpty() && !reply->url().toString().contains("/mgallery/")
+            && m_currentGalleryType == "G") {
+        m_currentGalleryType = "M";
+        get(QUrl("https://gall.dcinside.com" + galleryListPath(m_currentGalleryId, m_currentGalleryType)),
+            GalleryRequest);
+        return;
+    }
+
+    emit galleryReady(m_currentGalleryId, m_currentGalleryName, posts);
+    emit statusChanged(posts.isEmpty() ? QString("No posts found.") : QString());
+}
+
+void DcClient::handleArticle(const QByteArray &bytes, QNetworkReply *reply)
+{
+    QTextCodec *codec = QTextCodec::codecForName("UTF-8");
+    const QString html = codec->toUnicode(bytes);
+    QString commentKey;
+    m_pendingArticle = parseArticle(html, &commentKey);
+
+    if (m_pendingArticle.value("title").toString().isEmpty()) {
+        m_pendingArticle["title"] = m_pendingPostTitle;
+    }
+    m_pendingArticle["no"] = m_pendingPostNo;
+
+    if (commentKey.isEmpty()) {
+        emit articleReady(m_pendingArticle, QVariantList());
+        return;
+    }
+
+    const QString referer = reply->url().toString();
+    QByteArray body;
+    body.append("id=");
+    body.append(QUrl::toPercentEncoding(m_currentGalleryId));
+    body.append("&no=");
+    body.append(QUrl::toPercentEncoding(m_pendingPostNo));
+    body.append("&cmt_id=");
+    body.append(QUrl::toPercentEncoding(m_currentGalleryId));
+    body.append("&cmt_no=");
+    body.append(QUrl::toPercentEncoding(m_pendingPostNo));
+    body.append("&focus_cno=&focus_pno=&e_s_n_o=");
+    body.append(QUrl::toPercentEncoding(commentKey));
+    body.append("&comment_page=1&sort=D&prevCnt=&board_type=&_GALLTYPE_=");
+    body.append(QUrl::toPercentEncoding(m_currentGalleryType));
+    body.append("&secret_article_key=");
+
+    post(QUrl("https://gall.dcinside.com/board/comment/"), body, CommentRequest, referer);
+}
+
+void DcClient::handleComments(const QByteArray &bytes, QNetworkReply *)
+{
+    emit articleReady(m_pendingArticle, parseComments(bytes));
+}
+
+QVariantList DcClient::parsePosts(const QString &html) const
+{
+    QVariantList posts;
+    QRegExp rowRe("<tr class=\"ub-content[^\"]*\"([^>]*)>([\\s\\S]*?)</tr>");
+    rowRe.setMinimal(true);
+
+    int pos = 0;
+    while ((pos = rowRe.indexIn(html, pos)) != -1) {
+        const QString attrs = rowRe.cap(1);
+        const QString row = rowRe.cap(2);
+        const QString no = matchFirst(attrs, "data-no=\"(\\d+)\"");
+        if (no.isEmpty()) {
+            pos += rowRe.matchedLength();
+            continue;
+        }
+
+        QVariantMap item;
+        item["no"] = no;
+        item["title"] = cleanText(matchFirst(row, "<td class=\"gall_tit[^\"]*\">([\\s\\S]*?)</td>"));
+        item["writer"] = cleanText(matchFirst(row, "<td class=\"gall_writer[^\"]*\"[^>]*>([\\s\\S]*?)</td>"));
+        item["date"] = cleanText(matchFirst(row, "<td class=\"gall_date\"[^>]*>([\\s\\S]*?)</td>"));
+        item["views"] = cleanText(matchFirst(row, "<td class=\"gall_count\">([\\s\\S]*?)</td>"));
+        item["recommend"] = cleanText(matchFirst(row, "<td class=\"gall_recommend\">([\\s\\S]*?)</td>"));
+        item["comments"] = cleanText(matchFirst(row, "<span class=\"reply_num\">\\[([^\\]]+)\\]</span>"));
+
+        if (!item["title"].toString().isEmpty()) {
+            posts << item;
+        }
+
+        pos += rowRe.matchedLength();
+    }
+
+    return posts;
+}
+
+QVariantMap DcClient::parseArticle(const QString &html, QString *commentKey) const
+{
+    QVariantMap article;
+    article["title"] = cleanText(matchFirst(html, "<span class=\"title_subject\">([\\s\\S]*?)</span>"));
+    article["writer"] = cleanText(matchFirst(html, "<div class=\"gall_writer[\\s\\S]*?</div>"));
+    article["date"] = cleanText(matchFirst(html, "<span class=\"gall_date\"[^>]*>([\\s\\S]*?)</span>"));
+    article["views"] = cleanText(matchFirst(html, "<span class=\"gall_count\">([\\s\\S]*?)</span>"));
+    article["recommend"] = cleanText(matchFirst(html, "<span class=\"gall_reply_num\">([\\s\\S]*?)</span>"));
+
+    QString bodyHtml;
+    QRegExp startRe("<div class=\"write_div\"[^>]*>");
+    const int bodyStart = startRe.indexIn(html);
+    if (bodyStart >= 0) {
+        const int contentStart = bodyStart + startRe.matchedLength();
+        int bodyEnd = html.indexOf("<div id=\"jquery_jplayer\"", contentStart);
+        const int appendBox = html.indexOf("appending_file_box", contentStart);
+        if (appendBox > contentStart && (bodyEnd < 0 || appendBox < bodyEnd)) {
+            bodyEnd = appendBox;
+        }
+        if (bodyEnd > contentStart) {
+            bodyHtml = html.mid(contentStart, bodyEnd - contentStart);
+        }
+    }
+    article["body"] = cleanText(bodyHtml);
+
+    if (commentKey) {
+        *commentKey = matchFirst(html, "id=\"e_s_n_o\"[^>]*value=\"([^\"]*)\"");
+        if (commentKey->isEmpty()) {
+            *commentKey = matchFirst(html, "name=\"e_s_n_o\"[^>]*value=\"([^\"]*)\"");
+        }
+    }
+
+    return article;
+}
+
+QVariantList DcClient::parseComments(const QByteArray &jsonBytes) const
+{
+    JsonDataAccess json;
+    const QVariant root = json.loadFromBuffer(jsonBytes);
+    const QVariantMap rootMap = root.toMap();
+    const QVariantList source = rootMap.value("comments").toList();
+    QVariantList comments;
+
+    for (int i = 0; i < source.size(); ++i) {
+        const QVariantMap src = source.at(i).toMap();
+        QVariantMap item;
+        item["no"] = src.value("no").toString();
+        item["name"] = src.value("name").toString();
+        item["ip"] = src.value("ip").toString();
+        item["date"] = src.value("reg_date").toString();
+        item["memo"] = cleanText(src.value("memo").toString());
+        item["depth"] = src.value("depth").toInt();
+        comments << item;
+    }
+
+    return comments;
+}
+
+QString DcClient::encodeDcKeyword(const QString &keyword) const
+{
+    QByteArray encoded = QUrl::toPercentEncoding(keyword);
+    encoded.replace("%", ".");
+    return QString::fromLatin1(encoded);
+}
+
+QString DcClient::cleanText(QString html) const
+{
+    html.replace(QRegExp("<br\\s*/?>"), "\n");
+    html.replace(QRegExp("</p\\s*>"), "\n");
+    html.replace(QRegExp("</div\\s*>"), "\n");
+    html.remove(QRegExp("<script[\\s\\S]*?</script>"));
+    html.remove(QRegExp("<style[\\s\\S]*?</style>"));
+    html.remove(QRegExp("<[^>]+>"));
+    html = htmlDecode(html);
+    html.replace(QRegExp("[\\t\\r ]+"), " ");
+    html.replace(QRegExp("\\n\\s*\\n+"), "\n\n");
+    return html.trimmed();
+}
+
+QString DcClient::htmlDecode(const QString &text) const
+{
+    QString decoded = text;
+    decoded.replace("&amp;", "&");
+    decoded.replace("&lt;", "<");
+    decoded.replace("&gt;", ">");
+    decoded.replace("&quot;", "\"");
+    decoded.replace("&#039;", "'");
+    decoded.replace("&#39;", "'");
+    decoded.replace("&nbsp;", " ");
+
+    QRegExp decRef("&#(\\d+);");
+    int pos = 0;
+    while ((pos = decRef.indexIn(decoded, pos)) != -1) {
+        bool ok = false;
+        const uint code = decRef.cap(1).toUInt(&ok);
+        if (ok) {
+            decoded.replace(pos, decRef.matchedLength(), QString(QChar(code)));
+            pos += 1;
+        } else {
+            pos += decRef.matchedLength();
+        }
+    }
+
+    QRegExp hexRef("&#x([0-9a-fA-F]+);");
+    pos = 0;
+    while ((pos = hexRef.indexIn(decoded, pos)) != -1) {
+        bool ok = false;
+        const uint code = hexRef.cap(1).toUInt(&ok, 16);
+        if (ok) {
+            decoded.replace(pos, hexRef.matchedLength(), QString(QChar(code)));
+            pos += 1;
+        } else {
+            pos += hexRef.matchedLength();
+        }
+    }
+
+    return decoded;
+}
+
+QString DcClient::matchFirst(const QString &text, const QString &pattern, int group) const
+{
+    QRegExp re(pattern);
+    re.setMinimal(true);
+    if (re.indexIn(text) >= 0) {
+        return re.cap(group);
+    }
+    return QString();
+}
+
+QString DcClient::galleryListPath(const QString &id, const QString &type) const
+{
+    const QString encodedId = QString::fromLatin1(QUrl::toPercentEncoding(id));
+    if (type == "M") {
+        return "/mgallery/board/lists/?id=" + encodedId;
+    }
+    if (type == "MI") {
+        return "/mini/board/lists/?id=" + encodedId;
+    }
+    if (type == "PR") {
+        return "/person/board/lists/?id=" + encodedId;
+    }
+    return "/board/lists/?id=" + encodedId;
+}
+
+void DcClient::setLoading(bool loading)
+{
+    if (m_loading == loading) {
+        return;
+    }
+    m_loading = loading;
+    emit loadingChanged(m_loading);
+}
+
+void DcClient::addRecentGallery(const QString &id, const QString &type, const QString &name)
+{
+    QVariantList current = recentGalleries();
+    QVariantList next;
+
+    QVariantMap first;
+    first["id"] = id;
+    first["type"] = type;
+    first["name"] = name;
+    next << first;
+
+    for (int i = 0; i < current.size() && next.size() < 10; ++i) {
+        const QVariantMap item = current.at(i).toMap();
+        if (item.value("id").toString() != id) {
+            next << item;
+        }
+    }
+
+    QSettings settings;
+    settings.beginWriteArray("recentGalleries");
+    for (int i = 0; i < next.size(); ++i) {
+        settings.setArrayIndex(i);
+        const QVariantMap item = next.at(i).toMap();
+        settings.setValue("id", item.value("id"));
+        settings.setValue("type", item.value("type"));
+        settings.setValue("name", item.value("name"));
+    }
+    settings.endArray();
+    emit recentGalleriesChanged(next);
+}

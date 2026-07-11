@@ -607,6 +607,10 @@ NavigationPane {
                 // WebView는 별도 서피스로 합성돼 opacity로는 완전히 안 숨고
                 // 홈 하단에 흰 줄로 비친다 → 화면 밖으로 밀어낸다
                 translationY: 300
+                // 트랙패드가 웹뷰에 닿으면 마우스 포인터 모드로 바뀌므로
+                // 포커스/터치를 아예 받지 않게 차단 (JS 브리지 동작과는 무관)
+                focusPolicy: FocusPolicy.None
+                touchPropagationMode: TouchPropagationMode.None
 
                 onLoadingChanged: {
                     if (loadRequest.status === WebLoadStatus.Succeeded) {
@@ -1630,7 +1634,7 @@ NavigationPane {
                                                     leftMargin: 10
                                                     bottomMargin: 0
                                                     textStyle.color: Color.create("#f2f2f4")
-                                                    textStyle.base: SystemDefaults.TextStyles.SmallText
+                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
                                                     layoutProperties: StackLayoutProperties {
                                                         spaceQuota: 1
                                                     }
@@ -2271,7 +2275,7 @@ NavigationPane {
                                 multiline: true
                                 topMargin: 2
                                 textStyle.color: Color.create("#dcdce2")
-                                textStyle.base: SystemDefaults.TextStyles.SmallText
+                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
                             }
 
                             Container {

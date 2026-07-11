@@ -172,6 +172,15 @@ function __dcAgentMain() {
             }
             seen[no] = 1;
             info = qa(li, ".ginfo li");
+            // "nogonick"(반고닉) contains "gonick", so test it first.
+            var nickEl = q(li, ".sp-nick");
+            var nickClass = nickEl ? (nickEl.className || "") : "";
+            var nickType = "";
+            if (nickClass.indexOf("nogonick") >= 0) {
+                nickType = "h";
+            } else if (nickClass.indexOf("gonick") >= 0) {
+                nickType = "g";
+            }
             posts.push({
                 no: no,
                 title: title,
@@ -180,7 +189,8 @@ function __dcAgentMain() {
                 views: info.length > 2 ? digits(info[2].textContent) : "",
                 recommend: info.length > 3 ? digits(info[3].textContent) : "",
                 comments: digits(txt(li, ".rt .ct")),
-                hasImage: q(li, ".sp-lst-img") ? 1 : 0
+                hasImage: q(li, ".sp-lst-img") ? 1 : 0,
+                nickType: nickType
             });
         }
         return posts;

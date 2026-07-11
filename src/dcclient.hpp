@@ -30,6 +30,7 @@ public:
     Q_INVOKABLE void rememberGallery(const QString &id, const QString &type, const QString &name);
     Q_INVOKABLE void fetchImage(const QString &key, const QString &url, const QString &referer);
     Q_INVOKABLE void clearImageCache();
+    Q_INVOKABLE void clearRecentGalleries();
     Q_INVOKABLE void openInBrowser(const QString &url);
 
 signals:
@@ -76,7 +77,8 @@ private:
     void setLoading(bool loading);
     void addRecentGallery(const QString &id, const QString &type, const QString &name);
 
-    void startImageRequest(const QString &key, const QUrl &url, const QString &referer, int redirectHops);
+    void startImageRequest(const QString &key, const QUrl &url, const QString &referer,
+                           int redirectHops, const QString &httpsFallback);
     void handleImage(QNetworkReply *reply, const QByteArray &bytes);
     QString imageCacheDir() const;
 

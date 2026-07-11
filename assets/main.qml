@@ -1,4 +1,4 @@
-import bb.cascades 1.0
+import bb.cascades 1.4
 import QtQuick 1.0
 import "dcagent.js" as Agent
 
@@ -254,6 +254,12 @@ NavigationPane {
             homePage.hint = "검색어를 입력해 주세요"
             return
         }
+        // 갤러리 주소가 들어오면 검색 대신 바로 이동
+        if (trimmed.indexOf("dcinside.com") >= 0 || trimmed.indexOf("/board/") >= 0
+                || /[?&]id=/.test(trimmed)) {
+            goDirect(trimmed)
+            return
+        }
         homePage.hint = ""
         var page = searchPageDef.createObject()
         currentSearchPage = page
@@ -374,7 +380,7 @@ NavigationPane {
 
                 TextField {
                     id: searchField
-                    hintText: "갤러리 검색 · ID/주소 입력"
+                    hintText: "갤러리 검색"
                     verticalAlignment: VerticalAlignment.Center
                     layoutProperties: StackLayoutProperties {
                         spaceQuota: 1
@@ -400,25 +406,11 @@ NavigationPane {
                 leftPadding: 24
                 rightPadding: 24
                 topPadding: 12
-                layout: StackLayout {
-                    orientation: LayoutOrientation.LeftToRight
-                }
 
                 Button {
                     text: "실시간 베스트"
-                    layoutProperties: StackLayoutProperties {
-                        spaceQuota: 1
-                    }
+                    horizontalAlignment: HorizontalAlignment.Fill
                     onClicked: nav.openGallery("dcbest", "실시간 베스트", "G")
-                }
-
-                Button {
-                    text: "ID로 이동"
-                    leftMargin: 10
-                    layoutProperties: StackLayoutProperties {
-                        spaceQuota: 1
-                    }
-                    onClicked: nav.goDirect(searchField.text)
                 }
             }
 
@@ -436,12 +428,31 @@ NavigationPane {
                 }
 
                 // recent galleries
-                Label {
-                    text: "최근 방문한 갤러리"
-                    topMargin: 26
-                    textStyle.color: Color.create("#8f8f98")
-                    textStyle.fontWeight: FontWeight.Bold
-                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                Container {
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    topMargin: 20
+                    layout: StackLayout {
+                        orientation: LayoutOrientation.LeftToRight
+                    }
+
+                    Label {
+                        text: "최근 방문한 갤러리"
+                        verticalAlignment: VerticalAlignment.Center
+                        textStyle.color: Color.create("#8f8f98")
+                        textStyle.fontWeight: FontWeight.Bold
+                        textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                        layoutProperties: StackLayoutProperties {
+                            spaceQuota: 1
+                        }
+                    }
+
+                    Button {
+                        text: "지우기"
+                        visible: homePage.recentCount > 0
+                        preferredWidth: 140
+                        verticalAlignment: VerticalAlignment.Center
+                        onClicked: dcClient.clearRecentGalleries()
+                    }
                 }
 
                 Label {
@@ -599,7 +610,7 @@ NavigationPane {
 
             onImageFailed: {
                 if (nav.currentArticlePage !== null) {
-                    nav.currentArticlePage.setImageFailed(key)
+                    nav.currentArticlePage.setImageFailed(key, error)
                 }
             }
         },
@@ -785,6 +796,8 @@ NavigationPane {
                 property int postCount: 0
                 property int expectSeq: -1
                 property string errorText: ""
+                property bool pullArmed: false
+                property bool listAtTop: true
 
                 function start(id, type, name) {
                     galleryId = id
@@ -850,9 +863,6 @@ NavigationPane {
                     for (var i = 0; i < posts.length; i++) {
                         var p = posts[i]
                         var metaParts = []
-                        if (p.hasImage === 1) {
-                            metaParts.push("사진")
-                        }
                         if (p.writer) {
                             metaParts.push(p.writer)
                         }
@@ -868,6 +878,8 @@ NavigationPane {
                         gPostModel.append({
                             no: p.no,
                             title: p.title,
+                            hasImage: p.hasImage === 1,
+                            nickIcon: p.nickType === "g" ? "◆" : (p.nickType === "h" ? "◇" : ""),
                             commentBadge: (p.comments && p.comments !== "0") ? p.comments : "",
                             meta: metaParts.join(" · ")
                         })
@@ -877,17 +889,16 @@ NavigationPane {
 
                 actions: [
                     ActionItem {
-                        title: "새로고침"
-                        ActionBar.placement: ActionBarPlacement.OnBar
-                        onTriggered: gPage.reload()
-                    },
-                    ActionItem {
                         title: gPage.recommendMode ? "전체글" : "개념글"
                         ActionBar.placement: ActionBarPlacement.OnBar
                         onTriggered: {
                             gPage.recommendMode = ! gPage.recommendMode
                             gPage.reload()
                         }
+                    },
+                    ActionItem {
+                        title: "새로고침"
+                        onTriggered: gPage.reload()
                     },
                     ActionItem {
                         title: "브라우저에서 열기"
@@ -960,6 +971,36 @@ NavigationPane {
                             dataModel: ArrayDataModel {
                                 id: gPostModel
                             }
+                            // pull-to-refresh: the leading visual is only revealed by
+                            // overscroll; snap threshold 2.0 makes it always snap shut.
+                            leadingVisualSnapThreshold: 2.0
+                            leadingVisual: Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                topPadding: 30
+                                bottomPadding: 30
+
+                                Label {
+                                    text: gPage.pullArmed ? "놓으면 새로고침" : "↓ 당겨서 새로고침"
+                                    horizontalAlignment: HorizontalAlignment.Center
+                                    textStyle.color: Color.create("#8fa3ff")
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                }
+
+                                attachedObjects: [
+                                    LayoutUpdateHandler {
+                                        onLayoutFrameChanged: {
+                                            if (gPage.loadingInitial || ! gScrollState.scrolling) {
+                                                return
+                                            }
+                                            if (layoutFrame.y >= -8 && gPage.listAtTop) {
+                                                gPage.pullArmed = true
+                                            } else if (layoutFrame.y < -40) {
+                                                gPage.pullArmed = false
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
                             function itemType(data, indexPath) {
                                 return "post"
                             }
@@ -979,10 +1020,18 @@ NavigationPane {
                                             }
 
                                             Label {
+                                                text: "■"
+                                                visible: ListItemData.hasImage
+                                                textStyle.color: Color.create("#ffb43a")
+                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                            }
+
+                                            Label {
                                                 text: ListItemData.title
                                                 multiline: true
+                                                leftMargin: 10
                                                 textStyle.color: Color.create("#f2f2f4")
-                                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                                textStyle.base: SystemDefaults.TextStyles.BodyText
                                                 layoutProperties: StackLayoutProperties {
                                                     spaceQuota: 1
                                                 }
@@ -994,15 +1043,33 @@ NavigationPane {
                                                 leftMargin: 14
                                                 textStyle.color: Color.create("#ff6b4a")
                                                 textStyle.fontWeight: FontWeight.Bold
-                                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
                                             }
                                         }
 
-                                        Label {
-                                            text: ListItemData.meta
+                                        Container {
+                                            horizontalAlignment: HorizontalAlignment.Fill
                                             topMargin: 2
-                                            textStyle.color: Color.create("#6b6b74")
-                                            textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                            layout: StackLayout {
+                                                orientation: LayoutOrientation.LeftToRight
+                                            }
+
+                                            Label {
+                                                text: ListItemData.nickIcon
+                                                visible: ListItemData.nickIcon.length > 0
+                                                textStyle.color: Color.create("#8fa3ff")
+                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                            }
+
+                                            Label {
+                                                text: ListItemData.meta
+                                                leftMargin: 8
+                                                textStyle.color: Color.create("#6b6b74")
+                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                layoutProperties: StackLayoutProperties {
+                                                    spaceQuota: 1
+                                                }
+                                            }
                                         }
 
                                         Container {
@@ -1016,9 +1083,19 @@ NavigationPane {
                             ]
                             attachedObjects: [
                                 ListScrollStateHandler {
+                                    id: gScrollState
                                     onAtEndChanged: {
                                         if (atEnd) {
                                             gPage.requestNextPage()
+                                        }
+                                    }
+                                    onAtBeginningChanged: {
+                                        gPage.listAtTop = atBeginning
+                                    }
+                                    onScrollingChanged: {
+                                        if (! scrolling && gPage.pullArmed) {
+                                            gPage.pullArmed = false
+                                            gPage.reload()
                                         }
                                     }
                                 }
@@ -1185,11 +1262,11 @@ NavigationPane {
                     }
                 }
 
-                function setImageFailed(key) {
+                function setImageFailed(key, reason) {
                     for (var i = 0; i < aBodyBox.count(); i++) {
                         var child = aBodyBox.at(i)
                         if (child.objectName === "imgseg" && child.imgKey === key) {
-                            child.showFailed()
+                            child.showFailed(reason)
                             return
                         }
                     }
@@ -1226,13 +1303,17 @@ NavigationPane {
                             objectName: "imgseg"
                             property string imgKey: ""
                             property string loadState: "loading"
+                            property string failReason: ""
                             horizontalAlignment: HorizontalAlignment.Fill
                             topMargin: 14
                             bottomMargin: 6
 
                             Label {
-                                text: imgSegRoot.loadState === "loading" ? "이미지 불러오는 중…" : "[이미지를 불러오지 못했습니다]"
+                                text: imgSegRoot.loadState === "loading"
+                                        ? "이미지 불러오는 중…"
+                                        : "[이미지 로드 실패] " + imgSegRoot.failReason
                                 visible: imgSegRoot.loadState !== "done"
+                                multiline: true
                                 textStyle.color: Color.create("#6b6b74")
                                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
                             }
@@ -1263,7 +1344,8 @@ NavigationPane {
                                 loadState = "done"
                             }
 
-                            function showFailed() {
+                            function showFailed(reason) {
+                                failReason = reason || ""
                                 loadState = "failed"
                             }
                         }

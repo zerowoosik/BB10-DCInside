@@ -87,10 +87,21 @@ void DcClient::fetchImage(const QString &key, const QString &url, const QString 
     if (key.isEmpty() || url.isEmpty()) {
         return;
     }
-    startImageRequest(key, QUrl::fromEncoded(url.toUtf8()), referer, 0);
+
+    // The device TLS stack (Qt 4.8) tops out at TLS 1.0, which dcinside's
+    // image CDNs reject; they still serve plain HTTP, so go HTTP first and
+    // keep the original URL as a fallback attempt.
+    QString target = url;
+    QString fallback;
+    if (target.startsWith("https://")) {
+        fallback = url;
+        target.replace(0, 6, "http:");
+    }
+    startImageRequest(key, QUrl::fromEncoded(target.toUtf8()), referer, 0, fallback);
 }
 
-void DcClient::startImageRequest(const QString &key, const QUrl &url, const QString &referer, int redirectHops)
+void DcClient::startImageRequest(const QString &key, const QUrl &url, const QString &referer,
+                                 int redirectHops, const QString &httpsFallback)
 {
     QNetworkRequest request(url);
     request.setRawHeader("User-Agent", kUserAgent);
@@ -106,6 +117,7 @@ void DcClient::startImageRequest(const QString &key, const QUrl &url, const QStr
     reply->setProperty("imageKey", key);
     reply->setProperty("imageReferer", referer);
     reply->setProperty("redirectHops", redirectHops);
+    reply->setProperty("httpsFallback", httpsFallback);
     connect(reply, SIGNAL(finished()), this, SLOT(onReplyFinished()));
     connect(reply, SIGNAL(sslErrors(QList<QSslError>)), this, SLOT(onSslErrors(QList<QSslError>)));
 }
@@ -119,7 +131,8 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
         const int hops = reply->property("redirectHops").toInt();
         if (hops < 3) {
             startImageRequest(key, reply->url().resolved(redirect.toUrl()),
-                              reply->property("imageReferer").toString(), hops + 1);
+                              reply->property("imageReferer").toString(), hops + 1,
+                              reply->property("httpsFallback").toString());
         } else {
             emit imageFailed(key, "too many redirects");
         }
@@ -127,7 +140,13 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
     }
 
     if (reply->error() != QNetworkReply::NoError) {
-        emit imageFailed(key, reply->errorString());
+        const QString fallback = reply->property("httpsFallback").toString();
+        if (!fallback.isEmpty()) {
+            startImageRequest(key, QUrl::fromEncoded(fallback.toUtf8()),
+                              reply->property("imageReferer").toString(), 0, QString());
+        } else {
+            emit imageFailed(key, reply->errorString());
+        }
         return;
     }
 
@@ -176,6 +195,13 @@ void DcClient::clearImageCache()
     for (int i = 0; i < entries.size(); ++i) {
         dir.remove(entries.at(i));
     }
+}
+
+void DcClient::clearRecentGalleries()
+{
+    QSettings settings;
+    settings.remove("recentGalleries");
+    emit recentGalleriesChanged(QVariantList());
 }
 
 void DcClient::openInBrowser(const QString &url)

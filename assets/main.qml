@@ -393,17 +393,17 @@ NavigationPane {
                 horizontalAlignment: HorizontalAlignment.Fill
                 leftPadding: 24
                 rightPadding: 24
-                topPadding: 20
-                bottomPadding: 20
+                topPadding: 8
+                bottomPadding: 8
                 layout: StackLayout {
                     orientation: LayoutOrientation.LeftToRight
                 }
 
                 Label {
-                    text: "DC인사이드"
+                    text: "DCinside"
                     textStyle.color: Color.White
                     textStyle.fontWeight: FontWeight.Bold
-                    textStyle.base: SystemDefaults.TextStyles.TitleText
+                    textStyle.base: SystemDefaults.TextStyles.PrimaryText
                     verticalAlignment: VerticalAlignment.Center
                     layoutProperties: StackLayoutProperties {
                         spaceQuota: 1
@@ -414,7 +414,7 @@ NavigationPane {
                     text: nav.bootPhase === 3 ? "온라인" : (nav.bootPhase === 9 ? "오프라인" : "연결중…")
                     textStyle.color: nav.bootPhase === 3 ? Color.create("#9fe8a8")
                             : (nav.bootPhase === 9 ? Color.create("#ff8f7a") : Color.create("#c8cdea"))
-                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                    textStyle.base: SystemDefaults.TextStyles.SmallText
                     verticalAlignment: VerticalAlignment.Center
                 }
             }
@@ -424,7 +424,8 @@ NavigationPane {
                 horizontalAlignment: HorizontalAlignment.Fill
                 leftPadding: 24
                 rightPadding: 24
-                topPadding: 20
+                topPadding: 14
+                bottomPadding: 8
                 layout: StackLayout {
                     orientation: LayoutOrientation.LeftToRight
                 }
@@ -444,6 +445,7 @@ NavigationPane {
 
                 Button {
                     text: "검색"
+                    color: Color.create("#4a5bc4")
                     preferredWidth: 150
                     leftMargin: 10
                     verticalAlignment: VerticalAlignment.Center
@@ -455,11 +457,14 @@ NavigationPane {
                 horizontalAlignment: HorizontalAlignment.Fill
                 leftPadding: 24
                 rightPadding: 24
+                // Cascades는 컨테이너 첫 자식의 topMargin을 무시하므로
+                // (힌트 라벨이 평소 invisible) 간격은 패딩으로 확보한다.
+                topPadding: 22
 
                 Label {
                     text: homePage.hint
                     visible: homePage.hint.length > 0
-                    topMargin: 8
+                    bottomMargin: 16
                     textStyle.color: Color.create("#ffb43a")
                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
                 }
@@ -467,7 +472,6 @@ NavigationPane {
                 // recent galleries
                 Container {
                     horizontalAlignment: HorizontalAlignment.Fill
-                    topMargin: 44
                     layout: StackLayout {
                         orientation: LayoutOrientation.LeftToRight
                     }
@@ -486,7 +490,7 @@ NavigationPane {
                     Button {
                         text: "지우기"
                         visible: homePage.recentCount > 0
-                        preferredWidth: 180
+                        preferredWidth: 150
                         leftMargin: 16
                         verticalAlignment: VerticalAlignment.Center
                         onClicked: dcClient.clearRecentGalleries()
@@ -527,27 +531,26 @@ NavigationPane {
                                 horizontalAlignment: HorizontalAlignment.Fill
                                 leftPadding: 24
                                 rightPadding: 24
-                                topPadding: 16
-                                bottomPadding: 16
+                                topPadding: 8
+                                bottomPadding: 8
 
                                 Label {
                                     text: ListItemData.name
                                     textStyle.color: Color.create("#8fa3ff")
-                                    textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
                                 }
 
                                 Label {
                                     text: ListItemData.id
-                                    topMargin: 2
                                     textStyle.color: Color.create("#6b6b74")
-                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                    textStyle.base: SystemDefaults.TextStyles.SmallText
                                 }
 
                                 Container {
                                     background: Color.create("#26262c")
                                     horizontalAlignment: HorizontalAlignment.Fill
                                     preferredHeight: 2
-                                    topMargin: 14
+                                    topMargin: 8
                                 }
                             }
                         }
@@ -591,6 +594,7 @@ NavigationPane {
 
                 Button {
                     text: "재연결"
+                    color: Color.create("#4a5bc4")
                     visible: nav.bootPhase === 9
                     verticalAlignment: VerticalAlignment.Center
                     onClicked: {
@@ -1061,12 +1065,14 @@ NavigationPane {
 
                             Button {
                                 text: "저장"
+                                color: Color.create("#4a5bc4")
                                 preferredWidth: 150
                                 onClicked: galPage.saveCurrent()
                             }
 
                             Button {
                                 text: "전체저장"
+                                color: Color.create("#4a5bc4")
                                 preferredWidth: 190
                                 leftMargin: 8
                                 onClicked: galPage.saveAll()
@@ -1311,27 +1317,26 @@ NavigationPane {
                                             horizontalAlignment: HorizontalAlignment.Fill
                                             leftPadding: 24
                                             rightPadding: 24
-                                            topPadding: 16
-                                            bottomPadding: 16
+                                            topPadding: 8
+                                            bottomPadding: 8
 
                                             Label {
                                                 text: ListItemData.name
                                                 textStyle.color: Color.create("#f2f2f4")
-                                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
                                             }
 
                                             Label {
                                                 text: ListItemData.sub
-                                                topMargin: 2
                                                 textStyle.color: Color.create("#6b6b74")
-                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                textStyle.base: SystemDefaults.TextStyles.SmallText
                                             }
 
                                             Container {
                                                 background: Color.create("#26262c")
                                                 horizontalAlignment: HorizontalAlignment.Fill
                                                 preferredHeight: 2
-                                                topMargin: 14
+                                                topMargin: 8
                                             }
                                         }
                                     }
@@ -1603,8 +1608,8 @@ NavigationPane {
                                             horizontalAlignment: HorizontalAlignment.Fill
                                             leftPadding: 24
                                             rightPadding: 24
-                                            topPadding: 16
-                                            bottomPadding: 14
+                                            topPadding: 8
+                                            bottomPadding: 8
 
                                             Container {
                                                 horizontalAlignment: HorizontalAlignment.Fill
@@ -1616,7 +1621,7 @@ NavigationPane {
                                                     text: "■"
                                                     visible: ListItemData.hasImage
                                                     textStyle.color: Color.create("#ffb43a")
-                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                    textStyle.base: SystemDefaults.TextStyles.SmallText
                                                 }
 
                                                 Label {
@@ -1624,7 +1629,7 @@ NavigationPane {
                                                     multiline: true
                                                     leftMargin: 10
                                                     textStyle.color: Color.create("#f2f2f4")
-                                                    textStyle.base: SystemDefaults.TextStyles.BodyText
+                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
                                                     layoutProperties: StackLayoutProperties {
                                                         spaceQuota: 1
                                                     }
@@ -1637,13 +1642,12 @@ NavigationPane {
                                                     verticalAlignment: VerticalAlignment.Center
                                                     textStyle.color: Color.create("#ff6b4a")
                                                     textStyle.fontWeight: FontWeight.Bold
-                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                    textStyle.base: SystemDefaults.TextStyles.SmallText
                                                 }
                                             }
 
                                             Container {
                                                 horizontalAlignment: HorizontalAlignment.Fill
-                                                topMargin: 2
                                                 layout: StackLayout {
                                                     orientation: LayoutOrientation.LeftToRight
                                                 }
@@ -1652,14 +1656,14 @@ NavigationPane {
                                                     text: ListItemData.nickIcon
                                                     visible: ListItemData.nickIcon.length > 0
                                                     textStyle.color: Color.create("#8fa3ff")
-                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                    textStyle.base: SystemDefaults.TextStyles.SmallText
                                                 }
 
                                                 Label {
                                                     text: ListItemData.meta
                                                     leftMargin: 8
                                                     textStyle.color: Color.create("#6b6b74")
-                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                    textStyle.base: SystemDefaults.TextStyles.SmallText
                                                     layoutProperties: StackLayoutProperties {
                                                         spaceQuota: 1
                                                     }
@@ -1670,7 +1674,7 @@ NavigationPane {
                                                 background: Color.create("#26262c")
                                                 horizontalAlignment: HorizontalAlignment.Fill
                                                 preferredHeight: 2
-                                                topMargin: 14
+                                                topMargin: 8
                                             }
                                         }
                                     }
@@ -2333,6 +2337,7 @@ NavigationPane {
 
                                 Button {
                                     text: aPage.delBusy ? "삭제 중…" : "삭제"
+                                    color: Color.create("#b33a3a")
                                     enabled: ! aPage.delBusy
                                     topMargin: 16
                                     horizontalAlignment: HorizontalAlignment.Fill
@@ -2454,6 +2459,7 @@ NavigationPane {
 
                                 Button {
                                     text: aPage.composerBusy ? "등록 중…" : "댓글 등록"
+                                    color: Color.create("#4a5bc4")
                                     enabled: ! aPage.composerBusy
                                     horizontalAlignment: HorizontalAlignment.Fill
                                     topMargin: 16

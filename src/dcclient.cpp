@@ -173,8 +173,8 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
         return;
     }
 
-    if (bytes.isEmpty() || bytes.size() > 12 * 1024 * 1024) {
-        emit imageFailed(key, QString::fromUtf8("이미지가 비었거나 12MB를 넘습니다"));
+    if (bytes.isEmpty() || bytes.size() > 100 * 1024 * 1024) {
+        emit imageFailed(key, QString::fromUtf8("이미지가 비었거나 100MB를 넘습니다"));
         return;
     }
 
@@ -213,7 +213,8 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
         readImageSize(bytes, &rawWidth, &rawHeight);
 
         const QString ext = isGif ? ".gif" : ".webp";
-        QFile imgFile(dir.absoluteFilePath(base + ext));
+        const QString mediaPath = dir.absoluteFilePath(base + ext);
+        QFile imgFile(mediaPath);
         if (!imgFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             emit imageFailed(key, "cannot write cache file");
             return;
@@ -239,11 +240,11 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
         htmlFile.write(html.toUtf8());
         htmlFile.close();
 
-        emit gifReady(key, htmlPath, rawWidth, rawHeight);
+        emit gifReady(key, htmlPath, mediaPath, rawWidth, rawHeight);
         return;
     }
 
-    const QString path = dir.absoluteFilePath(base + ".img");
+    const QString path = dir.absoluteFilePath(base + imageExtension(bytes));
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         emit imageFailed(key, "cannot write cache file");
@@ -256,6 +257,56 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
     int height = 0;
     readImageSize(bytes, &width, &height);
     emit imageReady(key, path, width, height);
+}
+
+QString DcClient::imageExtension(const QByteArray &bytes) const
+{
+    if (bytes.startsWith("\x89PNG")) {
+        return ".png";
+    }
+    if (bytes.startsWith("GIF8")) {
+        return ".gif";
+    }
+    if (bytes.size() >= 3 && (uchar)bytes.at(0) == 0xFF && (uchar)bytes.at(1) == 0xD8) {
+        return ".jpg";
+    }
+    if (bytes.size() >= 12 && bytes.startsWith("RIFF") && bytes.mid(8, 4) == "WEBP") {
+        return ".webp";
+    }
+    return ".jpg";
+}
+
+QString DcClient::saveImageToGallery(const QString &srcPath)
+{
+    QFile src(srcPath);
+    if (!src.open(QIODevice::ReadOnly)) {
+        return QString();
+    }
+    const QByteArray bytes = src.readAll();
+    src.close();
+    if (bytes.isEmpty()) {
+        return QString();
+    }
+
+    const QString destDir = "/accounts/1000/shared/photos/DCInside";
+    if (!QDir(destDir).exists() && !QDir().mkpath(destDir)) {
+        return QString();
+    }
+
+    const QString ext = imageExtension(bytes);
+    const QString dest = QString("%1/dc_%2_%3%4")
+            .arg(destDir)
+            .arg(QDateTime::currentMSecsSinceEpoch())
+            .arg(++m_imageSerial)
+            .arg(ext);
+
+    QFile out(dest);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return QString();
+    }
+    out.write(bytes);
+    out.close();
+    return dest;
 }
 
 QString DcClient::imageCacheDir() const

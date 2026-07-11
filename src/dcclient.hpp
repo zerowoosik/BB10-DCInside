@@ -30,6 +30,7 @@ public:
     Q_INVOKABLE void rememberGallery(const QString &id, const QString &type, const QString &name);
     Q_INVOKABLE void fetchImage(const QString &key, const QString &url, const QString &referer);
     Q_INVOKABLE void clearImageCache();
+    Q_INVOKABLE QString saveImageToGallery(const QString &srcPath);
     Q_INVOKABLE void clearRecentGalleries();
     Q_INVOKABLE void openInBrowser(const QString &url);
     Q_INVOKABLE QString lastCommentNick() const;
@@ -43,7 +44,7 @@ signals:
     void articleReady(const QVariantMap &article, const QVariantList &comments);
     void recentGalleriesChanged(const QVariantList &galleries);
     void imageReady(const QString &key, const QString &path, int width, int height);
-    void gifReady(const QString &key, const QString &htmlPath, int width, int height);
+    void gifReady(const QString &key, const QString &htmlPath, const QString &mediaPath, int width, int height);
     void imageFailed(const QString &key, const QString &error);
 
 private slots:
@@ -84,6 +85,7 @@ private:
                            int redirectHops, const QString &httpsFallback);
     void handleImage(QNetworkReply *reply, const QByteArray &bytes);
     QString imageCacheDir() const;
+    QString imageExtension(const QByteArray &bytes) const;
 
     QNetworkAccessManager m_network;
     bool m_loading;

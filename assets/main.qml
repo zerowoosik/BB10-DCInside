@@ -651,7 +651,7 @@ NavigationPane {
 
             onGifReady: {
                 if (nav.currentArticlePage !== null) {
-                    nav.currentArticlePage.setGif(key, htmlPath, width, height)
+                    nav.currentArticlePage.setGif(key, htmlPath, mediaPath, width, height)
                 }
             }
 
@@ -743,6 +743,238 @@ NavigationPane {
 
                         WebView {
                             id: gvView
+                        }
+                    }
+                }
+            }
+        },
+
+        // ================= swipe photo gallery =================
+        ComponentDefinition {
+            id: galleryViewerDef
+            Page {
+                id: galPage
+                property variant items: []
+                property int index: 0
+                property variant saveList: []
+                property int saveIdx: 0
+                property int saveOk: 0
+                property double touchStartX: 0
+                property double touchStartY: 0
+
+                function open(list, start) {
+                    items = list
+                    index = start && start > 0 ? start : 0
+                    showCurrent()
+                }
+
+                function showCurrent() {
+                    var it = items[index]
+                    galCounter.text = (index + 1) + " / " + items.length
+                    galStatus.text = ""
+                    if (it.kind === "gif") {
+                        galGif.url = "file://" + it.viewPath
+                        galGif.visible = true
+                        galImage.visible = false
+                    } else {
+                        galImage.imageSource = "file://" + it.viewPath
+                        galImage.visible = true
+                        galGif.visible = false
+                    }
+                }
+
+                function prev() {
+                    if (index > 0) {
+                        index = index - 1
+                        showCurrent()
+                    }
+                }
+
+                function next() {
+                    if (index < items.length - 1) {
+                        index = index + 1
+                        showCurrent()
+                    }
+                }
+
+                function saveCurrent() {
+                    var saved = dcClient.saveImageToGallery(items[index].mediaPath)
+                    galStatus.text = saved.length > 0 ? "저장됨 → 사진 앱" : "저장 실패"
+                }
+
+                function saveAll() {
+                    saveList = items
+                    saveIdx = 0
+                    saveOk = 0
+                    galStatus.text = "0 / " + items.length + " 저장 중…"
+                    galSaveTimer.start()
+                }
+
+                function zoomCurrent() {
+                    var it = items[index]
+                    if (it.kind === "image") {
+                        nav.openImageViewer("image", it.viewPath, it.w, it.h)
+                    }
+                }
+
+                attachedObjects: [
+                    Timer {
+                        id: galSaveTimer
+                        interval: 60
+                        repeat: true
+                        running: false
+                        onTriggered: {
+                            if (galPage.saveIdx >= galPage.saveList.length) {
+                                stop()
+                                galStatus.text = galPage.saveOk + " / "
+                                        + galPage.saveList.length + " 저장 완료 → 사진 앱"
+                                return
+                            }
+                            var item = galPage.saveList[galPage.saveIdx]
+                            var saved = dcClient.saveImageToGallery(item.mediaPath)
+                            if (saved.length > 0) {
+                                galPage.saveOk = galPage.saveOk + 1
+                            }
+                            galPage.saveIdx = galPage.saveIdx + 1
+                            galStatus.text = galPage.saveOk + " / "
+                                    + galPage.saveList.length + " 저장 중…"
+                        }
+                    }
+                ]
+
+                Container {
+                    background: Color.Black
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    layout: DockLayout {
+                    }
+
+                    onTouch: {
+                        if (event.touchType === TouchType.Down) {
+                            galPage.touchStartX = event.windowX
+                            galPage.touchStartY = event.windowY
+                        } else if (event.touchType === TouchType.Up) {
+                            var dx = event.windowX - galPage.touchStartX
+                            var dy = event.windowY - galPage.touchStartY
+                            if (Math.abs(dx) > 90 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                                if (dx < 0) {
+                                    galPage.next()
+                                } else {
+                                    galPage.prev()
+                                }
+                            }
+                        }
+                    }
+
+                    ImageView {
+                        id: galImage
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Fill
+                        scalingMethod: ScalingMethod.AspectFit
+                    }
+
+                    WebView {
+                        id: galGif
+                        visible: false
+                        touchPropagationMode: TouchPropagationMode.None
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Fill
+                    }
+
+                    // 좌우 이동 화살표
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Left
+                        verticalAlignment: VerticalAlignment.Center
+                        background: Color.create("#66000000")
+                        leftPadding: 14
+                        rightPadding: 14
+                        topPadding: 20
+                        bottomPadding: 20
+                        visible: galPage.index > 0
+                        gestureHandlers: [
+                            TapHandler { onTapped: galPage.prev() }
+                        ]
+                        Label {
+                            text: "‹"
+                            textStyle.color: Color.White
+                            textStyle.base: SystemDefaults.TextStyles.TitleText
+                        }
+                    }
+
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Right
+                        verticalAlignment: VerticalAlignment.Center
+                        background: Color.create("#66000000")
+                        leftPadding: 14
+                        rightPadding: 14
+                        topPadding: 20
+                        bottomPadding: 20
+                        visible: galPage.index < galPage.items.length - 1
+                        gestureHandlers: [
+                            TapHandler { onTapped: galPage.next() }
+                        ]
+                        Label {
+                            text: "›"
+                            textStyle.color: Color.White
+                            textStyle.base: SystemDefaults.TextStyles.TitleText
+                        }
+                    }
+
+                    // 상단 오버레이: 카운터 + 저장 컨트롤
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Top
+                        background: Color.create("#99000000")
+                        leftPadding: 16
+                        rightPadding: 16
+                        topPadding: 12
+                        bottomPadding: 12
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layout: StackLayout {
+                                orientation: LayoutOrientation.LeftToRight
+                            }
+
+                            Label {
+                                id: galCounter
+                                verticalAlignment: VerticalAlignment.Center
+                                textStyle.color: Color.White
+                                textStyle.fontWeight: FontWeight.Bold
+                                layoutProperties: StackLayoutProperties {
+                                    spaceQuota: 1
+                                }
+                            }
+
+                            Button {
+                                text: "저장"
+                                preferredWidth: 150
+                                onClicked: galPage.saveCurrent()
+                            }
+
+                            Button {
+                                text: "전체저장"
+                                preferredWidth: 190
+                                leftMargin: 8
+                                onClicked: galPage.saveAll()
+                            }
+
+                            Button {
+                                text: "확대"
+                                preferredWidth: 150
+                                leftMargin: 8
+                                visible: galPage.items.length > 0
+                                        && galPage.items[galPage.index].kind === "image"
+                                onClicked: galPage.zoomCurrent()
+                            }
+                        }
+
+                        Label {
+                            id: galStatus
+                            visible: text.length > 0
+                            topMargin: 6
+                            textStyle.color: Color.create("#9fe8a8")
+                            textStyle.base: SystemDefaults.TextStyles.SubtitleText
                         }
                     }
                 }
@@ -1410,6 +1642,9 @@ NavigationPane {
                 property string lastPw: ""
                 property bool delBusy: false
                 property string delTargetNo: ""
+                property variant saveAllList: []
+                property int saveAllIndex: 0
+                property int saveAllOk: 0
 
                 function start(id, name, no, title) {
                     galleryId = id
@@ -1525,11 +1760,11 @@ NavigationPane {
                     }
                 }
 
-                function setGif(key, htmlPath, width, height) {
+                function setGif(key, htmlPath, mediaPath, width, height) {
                     for (var i = 0; i < aBodyBox.count(); i++) {
                         var child = aBodyBox.at(i)
                         if (child.objectName === "imgseg" && child.imgKey === key) {
-                            child.showGif(htmlPath, width, height)
+                            child.showGif(htmlPath, mediaPath, width, height)
                             return
                         }
                     }
@@ -1543,6 +1778,55 @@ NavigationPane {
                             return
                         }
                     }
+                }
+
+                // 본문에 로드된 모든 이미지/움짤을 순서대로 수집
+                function collectImages() {
+                    var list = []
+                    for (var i = 0; i < aBodyBox.count(); i++) {
+                        var child = aBodyBox.at(i)
+                        if (child.objectName === "imgseg" && child.loadState === "done"
+                                && child.mediaPath.length > 0) {
+                            list.push({
+                                key: child.imgKey,
+                                kind: child.viewerKind,
+                                viewPath: child.viewerSrc,
+                                mediaPath: child.mediaPath,
+                                w: child.natW, h: child.natH
+                            })
+                        }
+                    }
+                    return list
+                }
+
+                function openGallery(key) {
+                    var list = collectImages()
+                    var start = 0
+                    for (var i = 0; i < list.length; i++) {
+                        if (list[i].key === key) {
+                            start = i
+                            break
+                        }
+                    }
+                    if (list.length === 0) {
+                        return
+                    }
+                    var page = galleryViewerDef.createObject()
+                    nav.push(page)
+                    page.open(list, start)
+                }
+
+                function saveAllImages() {
+                    var list = collectImages()
+                    if (list.length === 0) {
+                        errorText = "저장할 사진이 없습니다"
+                        return
+                    }
+                    saveAllList = list
+                    saveAllIndex = 0
+                    saveAllOk = 0
+                    imgSaveStatus.text = "0 / " + list.length + " 저장 중…"
+                    saveAllTimer.start()
                 }
 
                 function openComposer() {
@@ -1648,6 +1932,11 @@ NavigationPane {
                         onTriggered: aPage.openComposer()
                     },
                     ActionItem {
+                        title: "사진 전체저장"
+                        ActionBar.placement: ActionBarPlacement.OnBar
+                        onTriggered: aPage.saveAllImages()
+                    },
+                    ActionItem {
                         title: "브라우저에서 열기"
                         onTriggered: dcClient.openInBrowser(
                                 "https://m.dcinside.com/board/" + aPage.galleryId + "/" + aPage.postNo)
@@ -1655,6 +1944,29 @@ NavigationPane {
                 ]
 
                 attachedObjects: [
+                    // 전체저장을 한 장씩 처리해 진행상황(1/5, 2/5…)이 보이게 한다
+                    Timer {
+                        id: saveAllTimer
+                        interval: 60
+                        repeat: true
+                        running: false
+                        onTriggered: {
+                            if (aPage.saveAllIndex >= aPage.saveAllList.length) {
+                                stop()
+                                imgSaveStatus.text = aPage.saveAllOk + " / "
+                                        + aPage.saveAllList.length + " 저장 완료 (사진 앱)"
+                                return
+                            }
+                            var item = aPage.saveAllList[aPage.saveAllIndex]
+                            var saved = dcClient.saveImageToGallery(item.mediaPath)
+                            if (saved.length > 0) {
+                                aPage.saveAllOk = aPage.saveAllOk + 1
+                            }
+                            aPage.saveAllIndex = aPage.saveAllIndex + 1
+                            imgSaveStatus.text = aPage.saveAllOk + " / "
+                                    + aPage.saveAllList.length + " 저장 중…"
+                        }
+                    },
                     ComponentDefinition {
                         id: aTextSegDef
                         Label {
@@ -1684,6 +1996,7 @@ NavigationPane {
                             property string failReason: ""
                             property string viewerKind: ""
                             property string viewerSrc: ""
+                            property string mediaPath: ""
                             property int natW: 0
                             property int natH: 0
                             // 배경이 있어야 컨테이너 전체가 탭 대상이 된다
@@ -1696,8 +2009,7 @@ NavigationPane {
                                 TapHandler {
                                     onTapped: {
                                         if (imgSegRoot.viewerKind.length > 0) {
-                                            nav.openImageViewer(imgSegRoot.viewerKind,
-                                                    imgSegRoot.viewerSrc, imgSegRoot.natW, imgSegRoot.natH)
+                                            aPage.openGallery(imgSegRoot.imgKey)
                                         }
                                     }
                                 }
@@ -1753,12 +2065,13 @@ NavigationPane {
                                 segImage.visible = true
                                 viewerKind = "image"
                                 viewerSrc = path
+                                mediaPath = path
                                 natW = w
                                 natH = h
                                 loadState = "done"
                             }
 
-                            function showGif(htmlPath, w, h) {
+                            function showGif(htmlPath, media, w, h) {
                                 var size = displaySize(w, h)
                                 segGif.preferredWidth = size.w
                                 segGif.preferredHeight = size.h
@@ -1766,6 +2079,7 @@ NavigationPane {
                                 segGif.visible = true
                                 viewerKind = "gif"
                                 viewerSrc = htmlPath
+                                mediaPath = media
                                 natW = w
                                 natH = h
                                 loadState = "done"
@@ -2125,6 +2439,15 @@ NavigationPane {
                                     topMargin: 20
                                     textStyle.color: Color.create("#ffb43a")
                                     textStyle.base: SystemDefaults.TextStyles.BodyText
+                                }
+
+                                Label {
+                                    id: imgSaveStatus
+                                    visible: text.length > 0
+                                    topMargin: 12
+                                    textStyle.color: Color.create("#9fe8a8")
+                                    textStyle.fontWeight: FontWeight.Bold
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
                                 }
 
                                 Container {

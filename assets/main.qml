@@ -34,6 +34,15 @@ NavigationPane {
     }
 
     onPopTransitionEnded: {
+        // 글쓰기/댓글 웹페이지에서 돌아오면 원래 화면을 새로고침해서
+        // 방금 쓴 글/댓글이 바로 보이게 한다.
+        if (page.pageKind === "web") {
+            if (page.refreshKind === "article" && currentArticlePage !== null) {
+                currentArticlePage.reload()
+            } else if (page.refreshKind === "gallery" && currentGalleryPage !== null) {
+                currentGalleryPage.reload()
+            }
+        }
         if (page === currentGalleryPage) {
             currentGalleryPage = null
         }
@@ -309,6 +318,12 @@ NavigationPane {
         currentArticlePage = page
         nav.push(page)
         page.start(galleryId, galleryName, postNo, postTitle)
+    }
+
+    function openWebPage(url, title, refreshKind) {
+        var page = webPageDef.createObject()
+        nav.push(page)
+        page.start(url, title, refreshKind)
     }
 
     function typeLabel(t) {
@@ -602,13 +617,106 @@ NavigationPane {
 
             onGifReady: {
                 if (nav.currentArticlePage !== null) {
-                    nav.currentArticlePage.setGif(key, dataUri, width, height)
+                    nav.currentArticlePage.setGif(key, htmlPath, width, height)
                 }
             }
 
             onImageFailed: {
                 if (nav.currentArticlePage !== null) {
                     nav.currentArticlePage.setImageFailed(key, error)
+                }
+            }
+        },
+
+        // ================= in-app web page (글쓰기/댓글/삭제) =================
+        // dcinside 글쓰기·댓글은 캡차와 난독화된 검증 코드가 페이지 JS로
+        // 계산되므로, 실제 모바일 페이지를 그대로 띄우는 것이 안전하다.
+        ComponentDefinition {
+            id: webPageDef
+            Page {
+                id: wPage
+                property string pageKind: "web"
+                property string refreshKind: ""
+                property string pageTitle: ""
+                property bool wLoading: true
+
+                function start(url, title, kind) {
+                    pageTitle = title
+                    refreshKind = kind
+                    wView.settings.userAgent = nav.mobileUserAgent
+                    wView.url = url
+                }
+
+                actions: [
+                    ActionItem {
+                        title: "브라우저에서 열기"
+                        onTriggered: dcClient.openInBrowser("" + wView.url)
+                    }
+                ]
+
+                Container {
+                    background: Color.create("#121216")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    layout: DockLayout {
+                    }
+
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Fill
+
+                        Container {
+                            background: Color.create("#3b4890")
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            leftPadding: 24
+                            rightPadding: 24
+                            topPadding: 14
+                            bottomPadding: 14
+
+                            Label {
+                                text: wPage.pageTitle
+                                textStyle.color: Color.White
+                                textStyle.fontWeight: FontWeight.Bold
+                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                            }
+                        }
+
+                        WebView {
+                            id: wView
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layoutProperties: StackLayoutProperties {
+                                spaceQuota: 1
+                            }
+
+                            onLoadingChanged: {
+                                if (loadRequest.status === WebLoadStatus.Succeeded
+                                        || loadRequest.status === WebLoadStatus.Failed) {
+                                    wPage.wLoading = false
+                                } else {
+                                    wPage.wLoading = true
+                                }
+                            }
+                        }
+                    }
+
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Center
+                        verticalAlignment: VerticalAlignment.Center
+                        visible: wPage.wLoading
+
+                        ActivityIndicator {
+                            running: wPage.wLoading
+                            preferredWidth: 140
+                            preferredHeight: 140
+                            horizontalAlignment: HorizontalAlignment.Center
+                        }
+
+                        Label {
+                            text: "페이지 불러오는 중…"
+                            horizontalAlignment: HorizontalAlignment.Center
+                            textStyle.color: Color.create("#8f8f98")
+                        }
+                    }
                 }
             }
         },
@@ -899,6 +1007,12 @@ NavigationPane {
                             gPage.recommendMode = ! gPage.recommendMode
                             gPage.reload()
                         }
+                    },
+                    ActionItem {
+                        title: "글쓰기"
+                        ActionBar.placement: ActionBarPlacement.OnBar
+                        onTriggered: nav.openWebPage("https://m.dcinside.com/write/" + gPage.galleryId,
+                                gPage.galleryName + " · 글쓰기", "gallery")
                     },
                     ActionItem {
                         title: "브라우저에서 열기"
@@ -1274,11 +1388,11 @@ NavigationPane {
                     }
                 }
 
-                function setGif(key, dataUri, width, height) {
+                function setGif(key, htmlPath, width, height) {
                     for (var i = 0; i < aBodyBox.count(); i++) {
                         var child = aBodyBox.at(i)
                         if (child.objectName === "imgseg" && child.imgKey === key) {
-                            child.showGif(dataUri, width, height)
+                            child.showGif(htmlPath, width, height)
                             return
                         }
                     }
@@ -1296,8 +1410,14 @@ NavigationPane {
 
                 actions: [
                     ActionItem {
-                        title: "브라우저에서 열기"
+                        title: "댓글·삭제"
                         ActionBar.placement: ActionBarPlacement.OnBar
+                        onTriggered: nav.openWebPage(
+                                "https://m.dcinside.com/board/" + aPage.galleryId + "/" + aPage.postNo + "#comment_box",
+                                "댓글 쓰기 · 삭제", "article")
+                    },
+                    ActionItem {
+                        title: "브라우저에서 열기"
                         onTriggered: dcClient.openInBrowser(
                                 "https://m.dcinside.com/board/" + aPage.galleryId + "/" + aPage.postNo)
                     }
@@ -1386,15 +1506,11 @@ NavigationPane {
                                 loadState = "done"
                             }
 
-                            function showGif(dataUri, w, h) {
+                            function showGif(htmlPath, w, h) {
                                 var size = displaySize(w, h)
                                 segGif.preferredWidth = size.w
                                 segGif.preferredHeight = size.h
-                                segGif.html = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/></head>"
-                                        + "<body style=\"margin:0;padding:0;background-color:#121216\">"
-                                        + "<img src=\"" + dataUri + "\" style=\"width:100%\""
-                                        + " onerror=\"document.body.innerHTML='<div style=&quot;color:#8f8f98;padding:8px&quot;>[이 형식은 기기에서 표시할 수 없습니다]</div>'\"/>"
-                                        + "</body></html>"
+                                segGif.url = "file://" + htmlPath
                                 segGif.visible = true
                                 loadState = "done"
                             }

@@ -41,7 +41,7 @@ signals:
     void articleReady(const QVariantMap &article, const QVariantList &comments);
     void recentGalleriesChanged(const QVariantList &galleries);
     void imageReady(const QString &key, const QString &path, int width, int height);
-    void gifReady(const QString &key, const QString &dataUri, int width, int height);
+    void gifReady(const QString &key, const QString &htmlPath, int width, int height);
     void imageFailed(const QString &key, const QString &error);
 
 private slots:

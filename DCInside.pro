@@ -5,7 +5,8 @@ QT += network
 
 LIBS += -lbbdata -lbbsystem
 
-SOURCES += src/dcclient.cpp
-HEADERS += src/dcclient.hpp
+SOURCES += src/dcclient.cpp src/webpimage.cpp
+HEADERS += src/dcclient.hpp src/webpimage.hpp
 
 include(config.pri)
+include(webp.pri)

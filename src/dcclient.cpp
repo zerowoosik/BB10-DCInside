@@ -1,4 +1,5 @@
 #include "dcclient.hpp"
+#include "webpimage.hpp"
 
 #include <bb/data/JsonDataAccess>
 #include <bb/system/InvokeManager>
@@ -173,28 +174,7 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
     }
 
     if (bytes.isEmpty() || bytes.size() > 12 * 1024 * 1024) {
-        emit imageFailed(key, "empty or oversized image");
-        return;
-    }
-
-    // ImageView cannot animate GIFs nor decode WebP; hand those to QML as a
-    // data URI to be rendered by an inline WebView instead.
-    const bool isGif = bytes.startsWith("GIF8");
-    const bool isWebp = bytes.size() >= 16 && bytes.startsWith("RIFF")
-            && bytes.mid(8, 4) == "WEBP";
-    if (isGif || isWebp) {
-        if (bytes.size() > 6 * 1024 * 1024) {
-            emit imageFailed(key, "용량이 너무 커서 표시할 수 없습니다");
-            return;
-        }
-        int webWidth = 0;
-        int webHeight = 0;
-        readImageSize(bytes, &webWidth, &webHeight);
-        emit gifReady(key,
-                      QString::fromLatin1(isGif ? "data:image/gif;base64,"
-                                                : "data:image/webp;base64,")
-                              + QString::fromLatin1(bytes.toBase64()),
-                      webWidth, webHeight);
+        emit imageFailed(key, QString::fromUtf8("이미지가 비었거나 12MB를 넘습니다"));
         return;
     }
 
@@ -206,9 +186,64 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
 
     QString safeKey = key;
     safeKey.replace(QRegExp("[^A-Za-z0-9_]"), "_");
-    const QString path = dir.absoluteFilePath(
-            QString("%1_%2.img").arg(safeKey).arg(++m_imageSerial));
+    const QString base = QString("%1_%2").arg(safeKey).arg(++m_imageSerial);
 
+    const bool isGif = bytes.startsWith("GIF8");
+    const bool isWebp = bytes.size() >= 16 && bytes.startsWith("RIFF")
+            && bytes.mid(8, 4) == "WEBP";
+
+    // WebP: decode with the bundled libwebp into a PNG that ImageView can
+    // show. Animated WebP falls through to the WebView route below.
+    if (isWebp) {
+        const QString pngPath = dir.absoluteFilePath(base + ".png");
+        int pngWidth = 0;
+        int pngHeight = 0;
+        if (decodeWebpToPng(bytes, pngPath, &pngWidth, &pngHeight)) {
+            emit imageReady(key, pngPath, pngWidth, pngHeight);
+            return;
+        }
+    }
+
+    // GIF (ImageView cannot animate it) and undecodable WebP: write the raw
+    // file plus a wrapper page, rendered by an inline WebView. A local file
+    // instead of a data URI avoids pushing megabytes through the QML bridge.
+    if (isGif || isWebp) {
+        int rawWidth = 0;
+        int rawHeight = 0;
+        readImageSize(bytes, &rawWidth, &rawHeight);
+
+        const QString ext = isGif ? ".gif" : ".webp";
+        QFile imgFile(dir.absoluteFilePath(base + ext));
+        if (!imgFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            emit imageFailed(key, "cannot write cache file");
+            return;
+        }
+        imgFile.write(bytes);
+        imgFile.close();
+
+        const QString htmlPath = dir.absoluteFilePath(base + ".html");
+        QFile htmlFile(htmlPath);
+        if (!htmlFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            emit imageFailed(key, "cannot write cache file");
+            return;
+        }
+        const QString html = QString::fromUtf8(
+                "<!DOCTYPE html><html><head><meta name=\"viewport\" "
+                "content=\"width=device-width, initial-scale=1.0\"/></head>"
+                "<body style=\"margin:0;padding:0;background-color:#121216\">"
+                "<img src=\"%1\" style=\"width:100%\" "
+                "onerror=\"document.body.innerHTML="
+                "'<div style=&quot;color:#8f8f98;padding:8px&quot;>"
+                "[이 형식은 기기에서 표시할 수 없습니다]</div>'\"/>"
+                "</body></html>").arg(base + ext);
+        htmlFile.write(html.toUtf8());
+        htmlFile.close();
+
+        emit gifReady(key, htmlPath, rawWidth, rawHeight);
+        return;
+    }
+
+    const QString path = dir.absoluteFilePath(base + ".img");
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         emit imageFailed(key, "cannot write cache file");

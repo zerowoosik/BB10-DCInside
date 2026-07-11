@@ -432,7 +432,7 @@ NavigationPane {
 
                 TextField {
                     id: searchField
-                    hintText: "갤러리 검색"
+                    hintText: "갤러리 검색 (엔터로 검색)"
                     verticalAlignment: VerticalAlignment.Center
                     layoutProperties: StackLayoutProperties {
                         spaceQuota: 1
@@ -441,15 +441,6 @@ NavigationPane {
                         submitKey: SubmitKey.Search
                         onSubmitted: nav.doSearch(searchField.text)
                     }
-                }
-
-                Button {
-                    text: "검색"
-                    color: Color.create("#4a5bc4")
-                    preferredWidth: 150
-                    leftMargin: 10
-                    verticalAlignment: VerticalAlignment.Center
-                    onClicked: nav.doSearch(searchField.text)
                 }
             }
 
@@ -613,6 +604,9 @@ NavigationPane {
                 preferredWidth: 320
                 preferredHeight: 1
                 opacity: 0.01
+                // WebView는 별도 서피스로 합성돼 opacity로는 완전히 안 숨고
+                // 홈 하단에 흰 줄로 비친다 → 화면 밖으로 밀어낸다
+                translationY: 300
 
                 onLoadingChanged: {
                     if (loadRequest.status === WebLoadStatus.Succeeded) {
@@ -1636,8 +1630,7 @@ NavigationPane {
                                                     leftMargin: 10
                                                     bottomMargin: 0
                                                     textStyle.color: Color.create("#f2f2f4")
-                                                    textStyle.fontWeight: FontWeight.Bold
-                                                    textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                                    textStyle.base: SystemDefaults.TextStyles.SmallText
                                                     layoutProperties: StackLayoutProperties {
                                                         spaceQuota: 1
                                                     }
@@ -2278,7 +2271,7 @@ NavigationPane {
                                 multiline: true
                                 topMargin: 2
                                 textStyle.color: Color.create("#dcdce2")
-                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                textStyle.base: SystemDefaults.TextStyles.SmallText
                             }
 
                             Container {

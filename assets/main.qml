@@ -482,6 +482,7 @@ NavigationPane {
                     ListItemComponent {
                         type: "recent"
                         Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
                             leftPadding: 24
                             rightPadding: 24
                             topPadding: 16
@@ -608,6 +609,12 @@ NavigationPane {
                 }
             }
 
+            onGifReady: {
+                if (nav.currentArticlePage !== null) {
+                    nav.currentArticlePage.setGif(key, dataUri, width, height)
+                }
+            }
+
             onImageFailed: {
                 if (nav.currentArticlePage !== null) {
                     nav.currentArticlePage.setImageFailed(key, error)
@@ -724,6 +731,7 @@ NavigationPane {
                                 ListItemComponent {
                                     type: "gallery"
                                     Container {
+                                        horizontalAlignment: HorizontalAlignment.Fill
                                         leftPadding: 24
                                         rightPadding: 24
                                         topPadding: 16
@@ -1008,6 +1016,7 @@ NavigationPane {
                                 ListItemComponent {
                                     type: "post"
                                     Container {
+                                        horizontalAlignment: HorizontalAlignment.Fill
                                         leftPadding: 24
                                         rightPadding: 24
                                         topPadding: 16
@@ -1041,6 +1050,7 @@ NavigationPane {
                                                 text: ListItemData.commentBadge
                                                 visible: ListItemData.commentBadge.length > 0
                                                 leftMargin: 14
+                                                verticalAlignment: VerticalAlignment.Center
                                                 textStyle.color: Color.create("#ff6b4a")
                                                 textStyle.fontWeight: FontWeight.Bold
                                                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
@@ -1210,6 +1220,10 @@ NavigationPane {
                             var box = aImageSegDef.createObject()
                             box.imgKey = seg.key
                             aBodyBox.add(box)
+                        } else if (seg.kind === "video") {
+                            var vbtn = aVideoSegDef.createObject()
+                            vbtn.videoUrl = seg.url
+                            aBodyBox.add(vbtn)
                         }
                     }
                     if (segments.length === 0) {
@@ -1262,6 +1276,16 @@ NavigationPane {
                     }
                 }
 
+                function setGif(key, dataUri, width, height) {
+                    for (var i = 0; i < aBodyBox.count(); i++) {
+                        var child = aBodyBox.at(i)
+                        if (child.objectName === "imgseg" && child.imgKey === key) {
+                            child.showGif(dataUri, width, height)
+                            return
+                        }
+                    }
+                }
+
                 function setImageFailed(key, reason) {
                     for (var i = 0; i < aBodyBox.count(); i++) {
                         var child = aBodyBox.at(i)
@@ -1297,6 +1321,16 @@ NavigationPane {
                         }
                     },
                     ComponentDefinition {
+                        id: aVideoSegDef
+                        Button {
+                            property string videoUrl: ""
+                            text: "▶ 동영상 브라우저에서 열기"
+                            topMargin: 12
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: dcClient.openInBrowser(videoUrl)
+                        }
+                    },
+                    ComponentDefinition {
                         id: aImageSegDef
                         Container {
                             id: imgSegRoot
@@ -1325,7 +1359,17 @@ NavigationPane {
                                 horizontalAlignment: HorizontalAlignment.Fill
                             }
 
-                            function showImage(path, w, h) {
+                            // Animated GIFs render here instead: ImageView can't
+                            // animate them, the web engine can. Touch is disabled
+                            // so the article keeps scrolling over it.
+                            WebView {
+                                id: segGif
+                                visible: false
+                                touchPropagationMode: TouchPropagationMode.None
+                                horizontalAlignment: HorizontalAlignment.Fill
+                            }
+
+                            function displaySize(w, h) {
                                 var displayWidth = 672
                                 var displayHeight = 500
                                 if (w > 0 && h > 0) {
@@ -1337,10 +1381,26 @@ NavigationPane {
                                         displayHeight = 40
                                     }
                                 }
-                                segImage.preferredWidth = displayWidth
-                                segImage.preferredHeight = displayHeight
+                                return { w: displayWidth, h: displayHeight }
+                            }
+
+                            function showImage(path, w, h) {
+                                var size = displaySize(w, h)
+                                segImage.preferredWidth = size.w
+                                segImage.preferredHeight = size.h
                                 segImage.imageSource = "file://" + path
                                 segImage.visible = true
+                                loadState = "done"
+                            }
+
+                            function showGif(dataUri, w, h) {
+                                var size = displaySize(w, h)
+                                segGif.preferredWidth = size.w
+                                segGif.preferredHeight = size.h
+                                segGif.html = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/></head>"
+                                        + "<body style=\"margin:0;padding:0;background-color:#121216\">"
+                                        + "<img src=\"" + dataUri + "\" style=\"width:100%\"/></body></html>"
+                                segGif.visible = true
                                 loadState = "done"
                             }
 

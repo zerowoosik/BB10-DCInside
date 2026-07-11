@@ -245,7 +245,25 @@ function __dcAgentMain() {
             }
             if (tag === "iframe" || tag === "video" || tag === "embed" || tag === "object") {
                 flushText();
-                segs.push({ kind: "text", value: "[동영상/외부 콘텐츠 — 브라우저에서 확인]" });
+                u = node.getAttribute("src") || node.getAttribute("data-src") || "";
+                if (!u) {
+                    var srcEl = q(node, "source");
+                    if (srcEl) {
+                        u = srcEl.getAttribute("src") || "";
+                    }
+                }
+                if (u.indexOf("//") === 0) {
+                    u = "https:" + u;
+                }
+                var ym = /youtube\.com\/embed\/([A-Za-z0-9_\-]+)/.exec(u);
+                if (ym) {
+                    u = "https://www.youtube.com/watch?v=" + ym[1];
+                }
+                if (u.indexOf("http") === 0) {
+                    segs.push({ kind: "video", url: u });
+                } else {
+                    segs.push({ kind: "text", value: "[동영상/외부 콘텐츠 — 브라우저에서 확인]" });
+                }
                 return;
             }
             for (i = 0; i < node.childNodes.length; i++) {

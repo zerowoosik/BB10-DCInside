@@ -155,6 +155,23 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
         return;
     }
 
+    // ImageView cannot animate GIFs; hand them to QML as a data URI to be
+    // rendered by an inline WebView instead.
+    if (bytes.startsWith("GIF8")) {
+        if (bytes.size() > 6 * 1024 * 1024) {
+            emit imageFailed(key, "GIF 용량이 너무 커서 표시할 수 없습니다");
+            return;
+        }
+        int gifWidth = 0;
+        int gifHeight = 0;
+        readImageSize(bytes, &gifWidth, &gifHeight);
+        emit gifReady(key,
+                      QString::fromLatin1("data:image/gif;base64,")
+                              + QString::fromLatin1(bytes.toBase64()),
+                      gifWidth, gifHeight);
+        return;
+    }
+
     QDir dir(imageCacheDir());
     if (!dir.exists() && !QDir().mkpath(dir.absolutePath())) {
         emit imageFailed(key, "cannot create cache dir");

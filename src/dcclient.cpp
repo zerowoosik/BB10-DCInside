@@ -282,6 +282,18 @@ void DcClient::clearRecentGalleries()
     emit recentGalleriesChanged(QVariantList());
 }
 
+QString DcClient::lastCommentNick() const
+{
+    QSettings settings;
+    return settings.value("comment/nick").toString();
+}
+
+void DcClient::saveCommentNick(const QString &nick)
+{
+    QSettings settings;
+    settings.setValue("comment/nick", nick);
+}
+
 void DcClient::openInBrowser(const QString &url)
 {
     if (url.isEmpty()) {

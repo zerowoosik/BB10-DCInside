@@ -57,6 +57,176 @@ function __dcAgentMain() {
         return doc;
     }
 
+    function httpPost(url, body, headers, req, onDone) {
+        var xhr = new XMLHttpRequest();
+        var finished = false;
+        try {
+            xhr.open("POST", url, true);
+            xhr.setRequestHeader("Content-Type",
+                    "application/x-www-form-urlencoded; charset=UTF-8");
+            xhr.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+            for (var k in headers) {
+                if (headers.hasOwnProperty(k)) {
+                    try { xhr.setRequestHeader(k, headers[k]); } catch (he) {}
+                }
+            }
+            xhr.onreadystatechange = function () {
+                if (xhr.readyState !== 4 || finished) {
+                    return;
+                }
+                finished = true;
+                if (xhr.status >= 200 && xhr.status < 400) {
+                    try {
+                        onDone(xhr.responseText || "");
+                    } catch (e) {
+                        fail(req, "응답 해석 실패: " + e);
+                    }
+                } else {
+                    fail(req, "HTTP " + xhr.status);
+                }
+            };
+            xhr.send(body);
+        } catch (e) {
+            if (!finished) {
+                finished = true;
+                fail(req, "요청 실패: " + e);
+            }
+            return;
+        }
+        window.setTimeout(function () {
+            if (!finished) {
+                finished = true;
+                try { xhr.abort(); } catch (e2) {}
+                fail(req, "응답 시간 초과");
+            }
+        }, 20000);
+    }
+
+    function attrFrom(html, pattern) {
+        var re = new RegExp(pattern, "i");
+        var m = re.exec(html || "");
+        return m ? m[1] : "";
+    }
+
+    function inputValue(html, id) {
+        return attrFrom(html,
+            '<input[^>]*id="' + id + '"[^>]*value="([^"]*)"');
+    }
+
+    function parsePostTokens(html) {
+        var t = {};
+        t.csrf = attrFrom(html, '<meta name="csrf-token" content="([^"]*)"');
+        t.id = inputValue(html, "id");
+        t.no = inputValue(html, "no");
+        t.board_id = inputValue(html, "board_id");
+        t.best_chk = inputValue(html, "best_chk");
+        t.reple_id = inputValue(html, "reple_id");
+        t.user_id = inputValue(html, "user_id");
+        t.use_gall_nickname = inputValue(html, "use_gall_nickname");
+        t.hideRobot = attrFrom(html, '<input[^>]*name="([^"]*)"[^>]*class="hide-robot"')
+                || attrFrom(html, '<input[^>]*class="hide-robot"[^>]*name="([^"]*)"');
+        var titEl = attrFrom(html, '<span class="tit">([\\s\\S]*?)</span>');
+        t.subject = titEl.replace(/<[^>]+>/g, "").replace(/\s+/g, " ")
+                .replace(/^\s+|\s+$/g, "").substring(0, 40);
+        return t;
+    }
+
+    function enc(s) {
+        return encodeURIComponent(s == null ? "" : s);
+    }
+
+    function doCommentWrite(req) {
+        httpGet("/board/" + enc(req.id) + "/" + enc(req.no), req, function (html) {
+            var tk = parsePostTokens(html);
+            httpPost("/ajax/access", "token_verify=com_submit", {}, req, function (accRes) {
+                var acc;
+                try { acc = JSON.parse(accRes); } catch (e) { acc = {}; }
+                var blockKey = acc.Block_key || "";
+                try {
+                    document.cookie = "cmtw_chk=" + blockKey + "; path=/";
+                } catch (ce) {}
+
+                var body = "comment_memo=" + enc(req.memo)
+                        + "&comment_nick=" + enc(req.nick)
+                        + "&comment_pw=" + enc(req.pw)
+                        + "&mode=com_write"
+                        + "&comment_no="
+                        + "&id=" + enc(tk.id || req.id)
+                        + "&no=" + enc(tk.no || req.no)
+                        + "&best_chk=" + enc(tk.best_chk)
+                        + "&subject=" + enc(tk.subject)
+                        + "&board_id=" + enc(tk.board_id)
+                        + "&reple_id=" + enc(tk.reple_id)
+                        + "&cpage=1"
+                        + "&con_key=" + enc(blockKey);
+                if (tk.hideRobot) {
+                    body += "&" + enc(tk.hideRobot) + "=1";
+                }
+                if (tk.use_gall_nickname) {
+                    body += "&use_gall_nickname=" + enc(tk.use_gall_nickname);
+                }
+                if (req.captchaCode) {
+                    body += "&captcha_code=" + enc(req.captchaCode)
+                            + "&rand_code=" + enc(req.ranCode);
+                }
+
+                httpPost("/ajax/comment-write", body,
+                        { "X-CSRF-TOKEN": tk.csrf }, req, function (writeRes) {
+                    var out;
+                    try { out = JSON.parse(writeRes); } catch (e) { out = {}; }
+                    if (out.result == 1 || out.result === true || out.result === "true") {
+                        send({ type: "commentResult", req: req, ok: true });
+                        return;
+                    }
+                    var cause = out.cause || "댓글 등록 실패";
+                    if (cause === "captcha") {
+                        send({
+                            type: "commentResult", req: req, ok: false, captcha: true,
+                            captchaUrl: "https://m.dcinside.com/captcha/code?id="
+                                    + enc(tk.id || req.id) + "&dccode=" + enc(out.ran_code)
+                                    + "&type=F&t=" + (new Date()).getTime(),
+                            ranCode: out.ran_code
+                        });
+                    } else {
+                        send({ type: "commentResult", req: req, ok: false, message: cause });
+                    }
+                });
+            });
+        });
+    }
+
+    function doCommentDelete(req) {
+        httpGet("/board/" + enc(req.id) + "/" + enc(req.no), req, function (html) {
+            var tk = parsePostTokens(html);
+            httpPost("/ajax/access", "token_verify=com_submitDel", {}, req, function (accRes) {
+                var acc;
+                try { acc = JSON.parse(accRes); } catch (e) { acc = {}; }
+                var blockKey = acc.Block_key || "";
+
+                var body = "comment_no=" + enc(req.commentNo)
+                        + "&_token="
+                        + "&commentDel_pw=" + enc(req.pw)
+                        + "&id=" + enc(tk.id || req.id)
+                        + "&no=" + enc(tk.no || req.no)
+                        + "&best_chk=" + enc(tk.best_chk)
+                        + "&board_id=" + enc(tk.board_id)
+                        + "&con_key=" + enc(blockKey);
+
+                httpPost("/del/comment", body,
+                        { "X-CSRF-TOKEN": tk.csrf }, req, function (delRes) {
+                    var out;
+                    try { out = JSON.parse(delRes); } catch (e) { out = {}; }
+                    if (out.result == 1 || out.result === true || out.result === "true") {
+                        send({ type: "commentDelResult", req: req, ok: true });
+                    } else {
+                        send({ type: "commentDelResult", req: req, ok: false,
+                               message: out.cause || "삭제 실패 (비밀번호 확인)" });
+                    }
+                });
+            });
+        });
+    }
+
     function httpGet(url, req, onDone) {
         var xhr = new XMLHttpRequest();
         var finished = false;
@@ -351,6 +521,9 @@ function __dcAgentMain() {
             }
             c.date = txt(row, ".date");
             c.depth = rcls.indexOf("comment-add") >= 0 ? 1 : 0;
+            c.no = row.getAttribute("no") || "";
+            // data-type 2 = guest(비밀번호 삭제 가능), 0/1 = 고정닉/반고닉
+            c.guest = row.getAttribute("data-type") === "2" ? 1 : 0;
             var p = q(row, "p.txt");
             c.memo = p ? blockText(p) : "";
             if (!c.memo) {
@@ -465,6 +638,10 @@ function __dcAgentMain() {
                     });
                 } else if (req.op === "search") {
                     doSearch(req);
+                } else if (req.op === "comment") {
+                    doCommentWrite(req);
+                } else if (req.op === "commentDel") {
+                    doCommentDelete(req);
                 } else {
                     fail(req, "unknown op");
                 }

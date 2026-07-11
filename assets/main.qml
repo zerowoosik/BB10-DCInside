@@ -150,6 +150,23 @@ NavigationPane {
         return req.seq
     }
 
+    function requestComment(fields) {
+        var req = {
+            op: "comment", seq: nextSeq(),
+            id: fields.id, no: fields.no,
+            memo: fields.memo, nick: fields.nick, pw: fields.pw,
+            captchaCode: fields.captchaCode || "", ranCode: fields.ranCode || ""
+        }
+        sendReq(req)
+        return req.seq
+    }
+
+    function requestCommentDelete(id, no, commentNo, pw) {
+        var req = { op: "commentDel", seq: nextSeq(), id: id, no: no, commentNo: commentNo, pw: pw }
+        sendReq(req)
+        return req.seq
+    }
+
     function pollTick() {
         if (bootPhase === 1) {
             bootWaitTicks = bootWaitTicks + 1
@@ -217,6 +234,14 @@ NavigationPane {
             if (currentSearchPage !== null) {
                 currentSearchPage.onSearchResult(msg)
             }
+        } else if (msg.type === "commentResult") {
+            if (currentArticlePage !== null) {
+                currentArticlePage.onCommentResult(msg)
+            }
+        } else if (msg.type === "commentDelResult") {
+            if (currentArticlePage !== null) {
+                currentArticlePage.onCommentDelResult(msg)
+            }
         } else if (msg.type === "error") {
             var op = msg.req ? msg.req.op : ""
             if (op === "list" && currentGalleryPage !== null) {
@@ -225,6 +250,8 @@ NavigationPane {
                 currentArticlePage.onArticleError(msg.message)
             } else if (op === "search" && currentSearchPage !== null) {
                 currentSearchPage.onSearchError(msg.message)
+            } else if ((op === "comment" || op === "commentDel") && currentArticlePage !== null) {
+                currentArticlePage.onCommentError(msg.message)
             }
         }
     }
@@ -437,7 +464,7 @@ NavigationPane {
                 // recent galleries
                 Container {
                     horizontalAlignment: HorizontalAlignment.Fill
-                    topMargin: 20
+                    topMargin: 44
                     layout: StackLayout {
                         orientation: LayoutOrientation.LeftToRight
                     }
@@ -456,7 +483,8 @@ NavigationPane {
                     Button {
                         text: "지우기"
                         visible: homePage.recentCount > 0
-                        preferredWidth: 140
+                        preferredWidth: 180
+                        leftMargin: 16
                         verticalAlignment: VerticalAlignment.Center
                         onClicked: dcClient.clearRecentGalleries()
                     }
@@ -1374,6 +1402,14 @@ NavigationPane {
                 property int expectSeq: -1
                 property string errorText: ""
                 property bool pullArmed: false
+                property bool composerBusy: false
+                property int composerExpect: -1
+                property bool captchaVisible: false
+                property string captchaRan: ""
+                property string lastNick: ""
+                property string lastPw: ""
+                property bool delBusy: false
+                property string delTargetNo: ""
 
                 function start(id, name, no, title) {
                     galleryId = id
@@ -1509,13 +1545,107 @@ NavigationPane {
                     }
                 }
 
+                function openComposer() {
+                    composerSheet.reset()
+                    composerSheet.open()
+                }
+
+                function submitComment() {
+                    if (composerBusy) {
+                        return
+                    }
+                    var memo = composerMemo.text
+                    var nick = composerNick.text
+                    var pw = composerPw.text
+                    if (memo.replace(/^\s+|\s+$/g, "").length === 0) {
+                        composerStatus.text = "내용을 입력해 주세요"
+                        return
+                    }
+                    if (nick.replace(/^\s+|\s+$/g, "").length === 0) {
+                        composerStatus.text = "닉네임을 입력해 주세요"
+                        return
+                    }
+                    if (pw.length < 2) {
+                        composerStatus.text = "비밀번호를 2자리 이상 입력해 주세요"
+                        return
+                    }
+                    composerBusy = true
+                    composerStatus.text = "등록 중…"
+                    dcClient.saveCommentNick(nick)
+                    lastNick = nick
+                    lastPw = pw
+                    composerExpect = nav.requestComment({
+                        id: galleryId, no: postNo,
+                        memo: memo, nick: nick, pw: pw,
+                        captchaCode: captchaVisible ? composerCaptcha.text : "",
+                        ranCode: captchaVisible ? captchaRan : ""
+                    })
+                }
+
+                function onCommentResult(msg) {
+                    if (msg.req && msg.req.seq !== composerExpect) {
+                        return
+                    }
+                    composerBusy = false
+                    if (msg.ok) {
+                        composerSheet.close()
+                        reload()
+                        return
+                    }
+                    if (msg.captcha) {
+                        captchaVisible = true
+                        captchaRan = msg.ranCode
+                        captchaImage.html = "<html><body style=\"margin:0;background:#fff\">"
+                                + "<img src=\"" + msg.captchaUrl + "\" style=\"height:60px\"/></body></html>"
+                        composerStatus.text = "코드를 입력해 주세요"
+                        return
+                    }
+                    composerStatus.text = msg.message || "댓글 등록 실패"
+                }
+
+                function onCommentError(message) {
+                    composerBusy = false
+                    composerStatus.text = message || "통신 오류"
+                }
+
+                function deleteComment(commentNo) {
+                    if (delBusy) {
+                        return
+                    }
+                    delTargetNo = commentNo
+                    delPw.text = lastPw
+                    delStatus.text = ""
+                    delSheet.open()
+                }
+
+                function submitDelete() {
+                    if (delBusy) {
+                        return
+                    }
+                    if (delPw.text.length < 2) {
+                        delStatus.text = "비밀번호를 입력해 주세요"
+                        return
+                    }
+                    delBusy = true
+                    delStatus.text = "삭제 중…"
+                    nav.requestCommentDelete(galleryId, postNo, delTargetNo, delPw.text)
+                }
+
+                function onCommentDelResult(msg) {
+                    delBusy = false
+                    if (msg.ok) {
+                        delSheet.close()
+                        reload()
+                    } else {
+                        delStatus.text = msg.message || "댓글 삭제 실패"
+                    }
+                }
+
                 actions: [
                     ActionItem {
-                        title: "댓글·삭제"
+                        title: "댓글쓰기"
                         ActionBar.placement: ActionBarPlacement.OnBar
-                        onTriggered: nav.openWebPage(
-                                "https://m.dcinside.com/board/" + aPage.galleryId + "/" + aPage.postNo + "#comment_box",
-                                "댓글 쓰기 · 삭제", "article")
+                        onTriggered: aPage.openComposer()
                     },
                     ActionItem {
                         title: "브라우저에서 열기"
@@ -1652,6 +1782,8 @@ NavigationPane {
                         Container {
                             id: cItem
                             property int depth: 0
+                            property string commentNo: ""
+                            property bool deletable: false
                             horizontalAlignment: HorizontalAlignment.Fill
                             leftPadding: depth > 0 ? 40 : 0
                             topPadding: 12
@@ -1664,6 +1796,7 @@ NavigationPane {
 
                                 Label {
                                     id: cNick
+                                    verticalAlignment: VerticalAlignment.Center
                                     textStyle.color: Color.create("#aab4e8")
                                     textStyle.fontWeight: FontWeight.Bold
                                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
@@ -1674,8 +1807,23 @@ NavigationPane {
 
                                 Label {
                                     id: cDate
+                                    verticalAlignment: VerticalAlignment.Center
                                     textStyle.color: Color.create("#55555e")
                                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                }
+
+                                Label {
+                                    text: "삭제"
+                                    visible: cItem.deletable
+                                    leftMargin: 12
+                                    verticalAlignment: VerticalAlignment.Center
+                                    textStyle.color: Color.create("#ff6b4a")
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                    gestureHandlers: [
+                                        TapHandler {
+                                            onTapped: aPage.deleteComment(cItem.commentNo)
+                                        }
+                                    ]
                                 }
                             }
 
@@ -1696,9 +1844,190 @@ NavigationPane {
 
                             function setData(d) {
                                 depth = d.depth === 1 ? 1 : 0
+                                commentNo = d.no || ""
+                                deletable = d.guest === 1 && commentNo.length > 0
                                 cNick.text = (depth === 1 ? "↳ " : "") + (d.name || "익명")
                                 cDate.text = d.date || ""
                                 cMemo.text = d.memo || ""
+                            }
+                        }
+                    },
+
+                    // 게스트 댓글 삭제 비밀번호 입력 시트
+                    Sheet {
+                        id: delSheet
+                        Page {
+                            titleBar: TitleBar {
+                                title: "댓글 삭제"
+                                dismissAction: ActionItem {
+                                    title: "취소"
+                                    onTriggered: delSheet.close()
+                                }
+                                acceptAction: ActionItem {
+                                    title: "삭제"
+                                    enabled: ! aPage.delBusy
+                                    onTriggered: aPage.submitDelete()
+                                }
+                            }
+                            Container {
+                                background: Color.create("#121216")
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                leftPadding: 24
+                                rightPadding: 24
+                                topPadding: 24
+
+                                Label {
+                                    text: "댓글 작성 시 사용한 비밀번호를 입력하세요."
+                                    multiline: true
+                                    textStyle.color: Color.create("#c8cdea")
+                                    textStyle.base: SystemDefaults.TextStyles.BodyText
+                                }
+
+                                TextField {
+                                    id: delPw
+                                    hintText: "비밀번호"
+                                    inputMode: TextFieldInputMode.Password
+                                    topMargin: 16
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                }
+
+                                Label {
+                                    id: delStatus
+                                    visible: text.length > 0
+                                    topMargin: 12
+                                    textStyle.color: Color.create("#ffb43a")
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                }
+
+                                Button {
+                                    text: aPage.delBusy ? "삭제 중…" : "삭제"
+                                    enabled: ! aPage.delBusy
+                                    topMargin: 16
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    onClicked: aPage.submitDelete()
+                                }
+                            }
+                        }
+                    },
+
+                    // 네이티브 댓글 작성 시트
+                    Sheet {
+                        id: composerSheet
+
+                        function reset() {
+                            aPage.captchaVisible = false
+                            aPage.captchaRan = ""
+                            composerMemo.text = ""
+                            composerCaptcha.text = ""
+                            composerStatus.text = ""
+                            composerNick.text = aPage.lastNick.length > 0
+                                    ? aPage.lastNick : dcClient.lastCommentNick()
+                            composerPw.text = aPage.lastPw
+                            aPage.composerBusy = false
+                        }
+
+                        Page {
+                            titleBar: TitleBar {
+                                title: "댓글 쓰기"
+                                dismissAction: ActionItem {
+                                    title: "닫기"
+                                    onTriggered: composerSheet.close()
+                                }
+                                acceptAction: ActionItem {
+                                    title: "등록"
+                                    enabled: ! aPage.composerBusy
+                                    onTriggered: aPage.submitComment()
+                                }
+                            }
+
+                            Container {
+                                background: Color.create("#121216")
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                leftPadding: 24
+                                rightPadding: 24
+                                topPadding: 20
+
+                                Container {
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    layout: StackLayout {
+                                        orientation: LayoutOrientation.LeftToRight
+                                    }
+
+                                    TextField {
+                                        id: composerNick
+                                        hintText: "닉네임"
+                                        maximumLength: 10
+                                        layoutProperties: StackLayoutProperties {
+                                            spaceQuota: 1
+                                        }
+                                    }
+
+                                    TextField {
+                                        id: composerPw
+                                        hintText: "비밀번호"
+                                        maximumLength: 20
+                                        inputMode: TextFieldInputMode.Password
+                                        leftMargin: 12
+                                        layoutProperties: StackLayoutProperties {
+                                            spaceQuota: 1
+                                        }
+                                    }
+                                }
+
+                                TextArea {
+                                    id: composerMemo
+                                    hintText: "댓글을 입력해 주세요 (최대 200자)"
+                                    maximumLength: 200
+                                    topMargin: 12
+                                    preferredHeight: 300
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                }
+
+                                // captcha (필요할 때만 노출)
+                                Container {
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    visible: aPage.captchaVisible
+                                    topMargin: 12
+                                    layout: StackLayout {
+                                        orientation: LayoutOrientation.LeftToRight
+                                    }
+
+                                    WebView {
+                                        id: captchaImage
+                                        preferredWidth: 200
+                                        preferredHeight: 70
+                                        verticalAlignment: VerticalAlignment.Center
+                                    }
+
+                                    TextField {
+                                        id: composerCaptcha
+                                        hintText: "코드 입력"
+                                        leftMargin: 12
+                                        verticalAlignment: VerticalAlignment.Center
+                                        layoutProperties: StackLayoutProperties {
+                                            spaceQuota: 1
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    id: composerStatus
+                                    visible: text.length > 0
+                                    multiline: true
+                                    topMargin: 12
+                                    textStyle.color: Color.create("#ffb43a")
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                }
+
+                                Button {
+                                    text: aPage.composerBusy ? "등록 중…" : "댓글 등록"
+                                    enabled: ! aPage.composerBusy
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    topMargin: 16
+                                    onClicked: aPage.submitComment()
+                                }
                             }
                         }
                     }

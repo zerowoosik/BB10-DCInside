@@ -34,6 +34,9 @@ NavigationPane {
     }
 
     onPopTransitionEnded: {
+        // 갤러리 뷰어는 peek를 꺼두므로 pop 후 최상단 페이지 기준으로 복원
+        // ("확대" 단일뷰에서 갤러리로 돌아온 경우는 계속 꺼둠)
+        peekEnabled = ! (nav.top !== null && nav.top.pageKind === "imageGallery")
         // 글쓰기/댓글 웹페이지에서 돌아오면 원래 화면을 새로고침해서
         // 방금 쓴 글/댓글이 바로 보이게 한다.
         if (page.pageKind === "web") {
@@ -754,6 +757,7 @@ NavigationPane {
             id: galleryViewerDef
             Page {
                 id: galPage
+                property string pageKind: "imageGallery"
                 property variant items: []
                 property int index: 0
                 property variant saveList: []
@@ -761,6 +765,14 @@ NavigationPane {
                 property int saveOk: 0
                 property double touchStartX: 0
                 property double touchStartY: 0
+                property double zoomScale: 1.0
+                property double pinchBase: 1.0
+                property bool pinching: false
+                property bool swipeArmed: false
+                property double lastX: 0
+                property double lastY: 0
+                property double viewW: 720
+                property double viewH: 720
 
                 function open(list, start) {
                     items = list
@@ -768,7 +780,42 @@ NavigationPane {
                     showCurrent()
                 }
 
+                function setZoom(s) {
+                    if (s < 1.0) {
+                        s = 1.0
+                    }
+                    if (s > 6.0) {
+                        s = 6.0
+                    }
+                    zoomScale = s
+                    clampPan()
+                }
+
+                function clampPan() {
+                    var lx = (zoomScale - 1.0) * viewW / 2
+                    var ly = (zoomScale - 1.0) * viewH / 2
+                    if (galZoom.translationX > lx) {
+                        galZoom.translationX = lx
+                    }
+                    if (galZoom.translationX < - lx) {
+                        galZoom.translationX = - lx
+                    }
+                    if (galZoom.translationY > ly) {
+                        galZoom.translationY = ly
+                    }
+                    if (galZoom.translationY < - ly) {
+                        galZoom.translationY = - ly
+                    }
+                }
+
+                function resetZoom() {
+                    zoomScale = 1.0
+                    galZoom.translationX = 0
+                    galZoom.translationY = 0
+                }
+
                 function showCurrent() {
+                    resetZoom()
                     var it = items[index]
                     galCounter.text = (index + 1) + " / " + items.length
                     galStatus.text = ""
@@ -849,36 +896,102 @@ NavigationPane {
                     layout: DockLayout {
                     }
 
+                    attachedObjects: [
+                        LayoutUpdateHandler {
+                            onLayoutFrameChanged: {
+                                galPage.viewW = layoutFrame.width
+                                galPage.viewH = layoutFrame.height
+                            }
+                        }
+                    ]
+
+                    gestureHandlers: [
+                        PinchHandler {
+                            onPinchStarted: {
+                                galPage.pinching = true
+                                galPage.swipeArmed = false
+                                galPage.pinchBase = galPage.zoomScale
+                            }
+                            onPinchUpdated: {
+                                galPage.setZoom(galPage.pinchBase * event.pinchRatio)
+                            }
+                            onPinchEnded: {
+                                galPage.pinching = false
+                            }
+                            onPinchCancelled: {
+                                galPage.pinching = false
+                            }
+                        },
+                        DoubleTapHandler {
+                            onDoubleTapped: {
+                                if (galPage.zoomScale > 1.05) {
+                                    galPage.resetZoom()
+                                } else {
+                                    galPage.setZoom(2.5)
+                                }
+                            }
+                        }
+                    ]
+
                     onTouch: {
                         if (event.touchType === TouchType.Down) {
                             galPage.touchStartX = event.windowX
                             galPage.touchStartY = event.windowY
+                            galPage.lastX = event.windowX
+                            galPage.lastY = event.windowY
+                            galPage.swipeArmed = true
+                        } else if (event.touchType === TouchType.Move) {
+                            if (! galPage.pinching && galPage.zoomScale > 1.05) {
+                                galZoom.translationX = galZoom.translationX
+                                        + (event.windowX - galPage.lastX)
+                                galZoom.translationY = galZoom.translationY
+                                        + (event.windowY - galPage.lastY)
+                                galPage.clampPan()
+                            }
+                            galPage.lastX = event.windowX
+                            galPage.lastY = event.windowY
                         } else if (event.touchType === TouchType.Up) {
-                            var dx = event.windowX - galPage.touchStartX
-                            var dy = event.windowY - galPage.touchStartY
-                            if (Math.abs(dx) > 90 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-                                if (dx < 0) {
-                                    galPage.next()
-                                } else {
-                                    galPage.prev()
+                            if (! galPage.pinching && galPage.swipeArmed
+                                    && galPage.zoomScale <= 1.05) {
+                                var dx = event.windowX - galPage.touchStartX
+                                var dy = event.windowY - galPage.touchStartY
+                                if (Math.abs(dx) > 90 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+                                    if (dx < 0) {
+                                        galPage.next()
+                                    } else {
+                                        galPage.prev()
+                                    }
                                 }
                             }
+                            galPage.swipeArmed = false
+                        } else if (event.touchType === TouchType.Cancel) {
+                            galPage.swipeArmed = false
                         }
                     }
 
-                    ImageView {
-                        id: galImage
+                    Container {
+                        id: galZoom
                         horizontalAlignment: HorizontalAlignment.Fill
                         verticalAlignment: VerticalAlignment.Fill
-                        scalingMethod: ScalingMethod.AspectFit
-                    }
+                        layout: DockLayout {
+                        }
+                        scaleX: galPage.zoomScale
+                        scaleY: galPage.zoomScale
 
-                    WebView {
-                        id: galGif
-                        visible: false
-                        touchPropagationMode: TouchPropagationMode.None
-                        horizontalAlignment: HorizontalAlignment.Fill
-                        verticalAlignment: VerticalAlignment.Fill
+                        ImageView {
+                            id: galImage
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            verticalAlignment: VerticalAlignment.Fill
+                            scalingMethod: ScalingMethod.AspectFit
+                        }
+
+                        WebView {
+                            id: galGif
+                            visible: false
+                            touchPropagationMode: TouchPropagationMode.None
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            verticalAlignment: VerticalAlignment.Fill
+                        }
                     }
 
                     // 좌우 이동 화살표
@@ -1811,6 +1924,10 @@ NavigationPane {
                     if (list.length === 0) {
                         return
                     }
+                    // peek(좌→우 스와이프 뒤로가기)가 갤러리의 "이전 사진" 스와이프를
+                    // 가로채 페이지를 pop해버리므로 뷰어가 떠 있는 동안은 꺼둔다.
+                    // onPopTransitionEnded에서 복원.
+                    nav.peekEnabled = false
                     var page = galleryViewerDef.createObject()
                     nav.push(page)
                     page.open(list, start)

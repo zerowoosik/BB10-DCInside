@@ -5,3 +5,4 @@ outputs/
 *.log
 *.tmp
 *.bak
+assets/.assets.index

@@ -44,6 +44,28 @@ static bool readImageSize(const QByteArray &bytes, int *width, int *height)
         return *width > 0 && *height > 0;
     }
 
+    if (n >= 30 && d[0] == 'R' && d[1] == 'I' && d[2] == 'F' && d[3] == 'F'
+            && d[8] == 'W' && d[9] == 'E' && d[10] == 'B' && d[11] == 'P') {
+        if (d[12] == 'V' && d[13] == 'P' && d[14] == '8' && d[15] == 'X') {
+            *width = 1 + (d[24] | (d[25] << 8) | (d[26] << 16));
+            *height = 1 + (d[27] | (d[28] << 8) | (d[29] << 16));
+            return *width > 0 && *height > 0;
+        }
+        if (d[12] == 'V' && d[13] == 'P' && d[14] == '8' && d[15] == ' '
+                && d[23] == 0x9D && d[24] == 0x01 && d[25] == 0x2A) {
+            *width = (d[26] | (d[27] << 8)) & 0x3FFF;
+            *height = (d[28] | (d[29] << 8)) & 0x3FFF;
+            return *width > 0 && *height > 0;
+        }
+        if (d[12] == 'V' && d[13] == 'P' && d[14] == '8' && d[15] == 'L'
+                && d[20] == 0x2F) {
+            *width = 1 + (d[21] | ((d[22] & 0x3F) << 8));
+            *height = 1 + ((d[22] >> 6) | (d[23] << 2) | ((d[24] & 0x0F) << 10));
+            return *width > 0 && *height > 0;
+        }
+        return false;
+    }
+
     if (n >= 4 && d[0] == 0xFF && d[1] == 0xD8) {
         int pos = 2;
         while (pos + 9 < n) {
@@ -155,20 +177,24 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
         return;
     }
 
-    // ImageView cannot animate GIFs; hand them to QML as a data URI to be
-    // rendered by an inline WebView instead.
-    if (bytes.startsWith("GIF8")) {
+    // ImageView cannot animate GIFs nor decode WebP; hand those to QML as a
+    // data URI to be rendered by an inline WebView instead.
+    const bool isGif = bytes.startsWith("GIF8");
+    const bool isWebp = bytes.size() >= 16 && bytes.startsWith("RIFF")
+            && bytes.mid(8, 4) == "WEBP";
+    if (isGif || isWebp) {
         if (bytes.size() > 6 * 1024 * 1024) {
-            emit imageFailed(key, "GIF 용량이 너무 커서 표시할 수 없습니다");
+            emit imageFailed(key, "용량이 너무 커서 표시할 수 없습니다");
             return;
         }
-        int gifWidth = 0;
-        int gifHeight = 0;
-        readImageSize(bytes, &gifWidth, &gifHeight);
+        int webWidth = 0;
+        int webHeight = 0;
+        readImageSize(bytes, &webWidth, &webHeight);
         emit gifReady(key,
-                      QString::fromLatin1("data:image/gif;base64,")
+                      QString::fromLatin1(isGif ? "data:image/gif;base64,"
+                                                : "data:image/webp;base64,")
                               + QString::fromLatin1(bytes.toBase64()),
-                      gifWidth, gifHeight);
+                      webWidth, webHeight);
         return;
     }
 

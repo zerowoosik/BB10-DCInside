@@ -229,7 +229,10 @@ function __dcAgentMain() {
                 return;
             }
             if (tag === "img") {
-                u = node.getAttribute("data-original") || node.getAttribute("src") || "";
+                // 움짤(class gif-mp4) img는 data-original이 로딩 플레이스홀더이고
+                // 진짜 GIF URL은 data-gif에 들어 있다.
+                u = node.getAttribute("data-gif") || node.getAttribute("data-original")
+                        || node.getAttribute("src") || "";
                 if (u.indexOf("http") === 0 && u.indexOf("dccon_loading") < 0 &&
                         u.indexOf("/dc/m/img/") < 0) {
                     flushText();

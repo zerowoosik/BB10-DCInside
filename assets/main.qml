@@ -400,20 +400,6 @@ NavigationPane {
                 }
             }
 
-            // quick actions
-            Container {
-                horizontalAlignment: HorizontalAlignment.Fill
-                leftPadding: 24
-                rightPadding: 24
-                topPadding: 12
-
-                Button {
-                    text: "실시간 베스트"
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    onClicked: nav.openGallery("dcbest", "실시간 베스트", "G")
-                }
-            }
-
             Container {
                 horizontalAlignment: HorizontalAlignment.Fill
                 leftPadding: 24
@@ -481,31 +467,36 @@ NavigationPane {
                 listItemComponents: [
                     ListItemComponent {
                         type: "recent"
-                        Container {
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            leftPadding: 24
-                            rightPadding: 24
-                            topPadding: 16
-                            bottomPadding: 16
-
-                            Label {
-                                text: ListItemData.name
-                                textStyle.color: Color.create("#8fa3ff")
-                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
-                            }
-
-                            Label {
-                                text: ListItemData.id
-                                topMargin: 2
-                                textStyle.color: Color.create("#6b6b74")
-                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
-                            }
+                        CustomListItem {
+                            dividerVisible: false
+                            highlightAppearance: HighlightAppearance.Default
 
                             Container {
-                                background: Color.create("#26262c")
                                 horizontalAlignment: HorizontalAlignment.Fill
-                                preferredHeight: 2
-                                topMargin: 14
+                                leftPadding: 24
+                                rightPadding: 24
+                                topPadding: 16
+                                bottomPadding: 16
+
+                                Label {
+                                    text: ListItemData.name
+                                    textStyle.color: Color.create("#8fa3ff")
+                                    textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                }
+
+                                Label {
+                                    text: ListItemData.id
+                                    topMargin: 2
+                                    textStyle.color: Color.create("#6b6b74")
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                }
+
+                                Container {
+                                    background: Color.create("#26262c")
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    preferredHeight: 2
+                                    topMargin: 14
+                                }
                             }
                         }
                     }
@@ -730,31 +721,36 @@ NavigationPane {
                             listItemComponents: [
                                 ListItemComponent {
                                     type: "gallery"
-                                    Container {
-                                        horizontalAlignment: HorizontalAlignment.Fill
-                                        leftPadding: 24
-                                        rightPadding: 24
-                                        topPadding: 16
-                                        bottomPadding: 16
-
-                                        Label {
-                                            text: ListItemData.name
-                                            textStyle.color: Color.create("#f2f2f4")
-                                            textStyle.base: SystemDefaults.TextStyles.PrimaryText
-                                        }
-
-                                        Label {
-                                            text: ListItemData.sub
-                                            topMargin: 2
-                                            textStyle.color: Color.create("#6b6b74")
-                                            textStyle.base: SystemDefaults.TextStyles.SubtitleText
-                                        }
+                                    CustomListItem {
+                                        dividerVisible: false
+                                        highlightAppearance: HighlightAppearance.Default
 
                                         Container {
-                                            background: Color.create("#26262c")
                                             horizontalAlignment: HorizontalAlignment.Fill
-                                            preferredHeight: 2
-                                            topMargin: 14
+                                            leftPadding: 24
+                                            rightPadding: 24
+                                            topPadding: 16
+                                            bottomPadding: 16
+
+                                            Label {
+                                                text: ListItemData.name
+                                                textStyle.color: Color.create("#f2f2f4")
+                                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                            }
+
+                                            Label {
+                                                text: ListItemData.sub
+                                                topMargin: 2
+                                                textStyle.color: Color.create("#6b6b74")
+                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                            }
+
+                                            Container {
+                                                background: Color.create("#26262c")
+                                                horizontalAlignment: HorizontalAlignment.Fill
+                                                preferredHeight: 2
+                                                topMargin: 14
+                                            }
                                         }
                                     }
                                 }
@@ -905,10 +901,6 @@ NavigationPane {
                         }
                     },
                     ActionItem {
-                        title: "새로고침"
-                        onTriggered: gPage.reload()
-                    },
-                    ActionItem {
                         title: "브라우저에서 열기"
                         onTriggered: dcClient.openInBrowser("https://m.dcinside.com/board/" + gPage.galleryId)
                     }
@@ -1015,78 +1007,83 @@ NavigationPane {
                             listItemComponents: [
                                 ListItemComponent {
                                     type: "post"
-                                    Container {
-                                        horizontalAlignment: HorizontalAlignment.Fill
-                                        leftPadding: 24
-                                        rightPadding: 24
-                                        topPadding: 16
-                                        bottomPadding: 14
+                                    CustomListItem {
+                                        dividerVisible: false
+                                        highlightAppearance: HighlightAppearance.Default
 
                                         Container {
                                             horizontalAlignment: HorizontalAlignment.Fill
-                                            layout: StackLayout {
-                                                orientation: LayoutOrientation.LeftToRight
-                                            }
+                                            leftPadding: 24
+                                            rightPadding: 24
+                                            topPadding: 16
+                                            bottomPadding: 14
 
-                                            Label {
-                                                text: "■"
-                                                visible: ListItemData.hasImage
-                                                textStyle.color: Color.create("#ffb43a")
-                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
-                                            }
+                                            Container {
+                                                horizontalAlignment: HorizontalAlignment.Fill
+                                                layout: StackLayout {
+                                                    orientation: LayoutOrientation.LeftToRight
+                                                }
 
-                                            Label {
-                                                text: ListItemData.title
-                                                multiline: true
-                                                leftMargin: 10
-                                                textStyle.color: Color.create("#f2f2f4")
-                                                textStyle.base: SystemDefaults.TextStyles.BodyText
-                                                layoutProperties: StackLayoutProperties {
-                                                    spaceQuota: 1
+                                                Label {
+                                                    text: "■"
+                                                    visible: ListItemData.hasImage
+                                                    textStyle.color: Color.create("#ffb43a")
+                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                }
+
+                                                Label {
+                                                    text: ListItemData.title
+                                                    multiline: true
+                                                    leftMargin: 10
+                                                    textStyle.color: Color.create("#f2f2f4")
+                                                    textStyle.base: SystemDefaults.TextStyles.BodyText
+                                                    layoutProperties: StackLayoutProperties {
+                                                        spaceQuota: 1
+                                                    }
+                                                }
+
+                                                Label {
+                                                    text: ListItemData.commentBadge
+                                                    visible: ListItemData.commentBadge.length > 0
+                                                    leftMargin: 14
+                                                    verticalAlignment: VerticalAlignment.Center
+                                                    textStyle.color: Color.create("#ff6b4a")
+                                                    textStyle.fontWeight: FontWeight.Bold
+                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
                                                 }
                                             }
 
-                                            Label {
-                                                text: ListItemData.commentBadge
-                                                visible: ListItemData.commentBadge.length > 0
-                                                leftMargin: 14
-                                                verticalAlignment: VerticalAlignment.Center
-                                                textStyle.color: Color.create("#ff6b4a")
-                                                textStyle.fontWeight: FontWeight.Bold
-                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
-                                            }
-                                        }
+                                            Container {
+                                                horizontalAlignment: HorizontalAlignment.Fill
+                                                topMargin: 2
+                                                layout: StackLayout {
+                                                    orientation: LayoutOrientation.LeftToRight
+                                                }
 
-                                        Container {
-                                            horizontalAlignment: HorizontalAlignment.Fill
-                                            topMargin: 2
-                                            layout: StackLayout {
-                                                orientation: LayoutOrientation.LeftToRight
-                                            }
+                                                Label {
+                                                    text: ListItemData.nickIcon
+                                                    visible: ListItemData.nickIcon.length > 0
+                                                    textStyle.color: Color.create("#8fa3ff")
+                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                }
 
-                                            Label {
-                                                text: ListItemData.nickIcon
-                                                visible: ListItemData.nickIcon.length > 0
-                                                textStyle.color: Color.create("#8fa3ff")
-                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
-                                            }
-
-                                            Label {
-                                                text: ListItemData.meta
-                                                leftMargin: 8
-                                                textStyle.color: Color.create("#6b6b74")
-                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
-                                                layoutProperties: StackLayoutProperties {
-                                                    spaceQuota: 1
+                                                Label {
+                                                    text: ListItemData.meta
+                                                    leftMargin: 8
+                                                    textStyle.color: Color.create("#6b6b74")
+                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                    layoutProperties: StackLayoutProperties {
+                                                        spaceQuota: 1
+                                                    }
                                                 }
                                             }
-                                        }
 
-                                        Container {
-                                            background: Color.create("#26262c")
-                                            horizontalAlignment: HorizontalAlignment.Fill
-                                            preferredHeight: 2
-                                            topMargin: 14
+                                            Container {
+                                                background: Color.create("#26262c")
+                                                horizontalAlignment: HorizontalAlignment.Fill
+                                                preferredHeight: 2
+                                                topMargin: 14
+                                            }
                                         }
                                     }
                                 }
@@ -1161,6 +1158,7 @@ NavigationPane {
                 property bool loading: true
                 property int expectSeq: -1
                 property string errorText: ""
+                property bool pullArmed: false
 
                 function start(id, name, no, title) {
                     galleryId = id
@@ -1298,11 +1296,6 @@ NavigationPane {
 
                 actions: [
                     ActionItem {
-                        title: "새로고침"
-                        ActionBar.placement: ActionBarPlacement.OnBar
-                        onTriggered: aPage.reload()
-                    },
-                    ActionItem {
                         title: "브라우저에서 열기"
                         ActionBar.placement: ActionBarPlacement.OnBar
                         onTriggered: dcClient.openInBrowser(
@@ -1399,7 +1392,9 @@ NavigationPane {
                                 segGif.preferredHeight = size.h
                                 segGif.html = "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\"/></head>"
                                         + "<body style=\"margin:0;padding:0;background-color:#121216\">"
-                                        + "<img src=\"" + dataUri + "\" style=\"width:100%\"/></body></html>"
+                                        + "<img src=\"" + dataUri + "\" style=\"width:100%\""
+                                        + " onerror=\"document.body.innerHTML='<div style=&quot;color:#8f8f98;padding:8px&quot;>[이 형식은 기기에서 표시할 수 없습니다]</div>'\"/>"
+                                        + "</body></html>"
                                 segGif.visible = true
                                 loadState = "done"
                             }
@@ -1487,18 +1482,39 @@ NavigationPane {
                             bottomPadding: 14
 
                             Label {
-                                text: aPage.galleryName
-                                textStyle.color: Color.create("#c8cdea")
+                                text: aPage.pullArmed ? "놓으면 새로고침" : aPage.galleryName
+                                textStyle.color: aPage.pullArmed ? Color.White : Color.create("#c8cdea")
                                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
                             }
                         }
 
                         ScrollView {
+                            id: aScroll
                             horizontalAlignment: HorizontalAlignment.Fill
                             layoutProperties: StackLayoutProperties {
                                 spaceQuota: 1
                             }
                             scrollViewProperties.scrollMode: ScrollMode.Vertical
+
+                            // pull-to-refresh: overscroll above the top pushes
+                            // viewableArea.y negative while dragging.
+                            onViewableAreaChanging: {
+                                if (aPage.loading) {
+                                    return
+                                }
+                                if (viewableArea.y <= -110) {
+                                    aPage.pullArmed = true
+                                } else if (viewableArea.y > -20) {
+                                    aPage.pullArmed = false
+                                }
+                            }
+
+                            onViewableAreaChanged: {
+                                if (aPage.pullArmed) {
+                                    aPage.pullArmed = false
+                                    aPage.reload()
+                                }
+                            }
 
                             Container {
                                 horizontalAlignment: HorizontalAlignment.Fill

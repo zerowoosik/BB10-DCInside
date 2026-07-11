@@ -7,7 +7,6 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
-#include <QImageReader>
 #include <QNetworkCookieJar>
 #include <QNetworkRequest>
 #include <QRegExp>
@@ -23,6 +22,56 @@ using namespace bb::data;
 static const char *kUserAgent =
         "Mozilla/5.0 (BB10; Touch) AppleWebKit/537.10+ "
         "(KHTML, like Gecko) Version/10.3 Mobile Safari/537.10+ DCInsideNative/0.1";
+
+// QtGui is stripped from Cascades builds, so image dimensions are sniffed
+// straight from the file headers (PNG/GIF/JPEG cover dcinside uploads).
+static bool readImageSize(const QByteArray &bytes, int *width, int *height)
+{
+    const uchar *d = reinterpret_cast<const uchar *>(bytes.constData());
+    const int n = bytes.size();
+    *width = 0;
+    *height = 0;
+
+    if (n >= 24 && d[0] == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G') {
+        *width = (d[16] << 24) | (d[17] << 16) | (d[18] << 8) | d[19];
+        *height = (d[20] << 24) | (d[21] << 16) | (d[22] << 8) | d[23];
+        return *width > 0 && *height > 0;
+    }
+
+    if (n >= 10 && d[0] == 'G' && d[1] == 'I' && d[2] == 'F') {
+        *width = d[6] | (d[7] << 8);
+        *height = d[8] | (d[9] << 8);
+        return *width > 0 && *height > 0;
+    }
+
+    if (n >= 4 && d[0] == 0xFF && d[1] == 0xD8) {
+        int pos = 2;
+        while (pos + 9 < n) {
+            if (d[pos] != 0xFF) {
+                ++pos;
+                continue;
+            }
+            const uchar marker = d[pos + 1];
+            if (marker == 0xFF) {
+                ++pos;
+                continue;
+            }
+            if (marker >= 0xC0 && marker <= 0xCF
+                    && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+                *height = (d[pos + 5] << 8) | d[pos + 6];
+                *width = (d[pos + 7] << 8) | d[pos + 8];
+                return *width > 0 && *height > 0;
+            }
+            const int len = (d[pos + 2] << 8) | d[pos + 3];
+            if (len < 2) {
+                break;
+            }
+            pos += 2 + len;
+        }
+    }
+
+    return false;
+}
 
 DcClient::DcClient(QObject *parent) :
         QObject(parent),
@@ -106,9 +155,10 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
     file.write(bytes);
     file.close();
 
-    QImageReader imageReader(path);
-    const QSize size = imageReader.size();
-    emit imageReady(key, path, size.width(), size.height());
+    int width = 0;
+    int height = 0;
+    readImageSize(bytes, &width, &height);
+    emit imageReady(key, path, width, height);
 }
 
 QString DcClient::imageCacheDir() const

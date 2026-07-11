@@ -531,17 +531,20 @@ NavigationPane {
                                 horizontalAlignment: HorizontalAlignment.Fill
                                 leftPadding: 24
                                 rightPadding: 24
-                                topPadding: 8
-                                bottomPadding: 8
+                                topPadding: 6
+                                bottomPadding: 6
 
                                 Label {
                                     text: ListItemData.name
+                                    bottomMargin: 0
                                     textStyle.color: Color.create("#8fa3ff")
-                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                    textStyle.fontWeight: FontWeight.Bold
+                                    textStyle.base: SystemDefaults.TextStyles.PrimaryText
                                 }
 
                                 Label {
                                     text: ListItemData.id
+                                    topMargin: 0
                                     textStyle.color: Color.create("#6b6b74")
                                     textStyle.base: SystemDefaults.TextStyles.SmallText
                                 }
@@ -550,7 +553,7 @@ NavigationPane {
                                     background: Color.create("#26262c")
                                     horizontalAlignment: HorizontalAlignment.Fill
                                     preferredHeight: 2
-                                    topMargin: 8
+                                    topMargin: 6
                                 }
                             }
                         }
@@ -1269,8 +1272,8 @@ NavigationPane {
                             horizontalAlignment: HorizontalAlignment.Fill
                             leftPadding: 24
                             rightPadding: 24
-                            topPadding: 16
-                            bottomPadding: 16
+                            topPadding: 8
+                            bottomPadding: 8
 
                             Label {
                                 text: "갤러리 검색: " + sPage.keyword
@@ -1317,17 +1320,20 @@ NavigationPane {
                                             horizontalAlignment: HorizontalAlignment.Fill
                                             leftPadding: 24
                                             rightPadding: 24
-                                            topPadding: 8
-                                            bottomPadding: 8
+                                            topPadding: 6
+                                            bottomPadding: 6
 
                                             Label {
                                                 text: ListItemData.name
+                                                bottomMargin: 0
                                                 textStyle.color: Color.create("#f2f2f4")
-                                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                textStyle.fontWeight: FontWeight.Bold
+                                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
                                             }
 
                                             Label {
                                                 text: ListItemData.sub
+                                                topMargin: 0
                                                 textStyle.color: Color.create("#6b6b74")
                                                 textStyle.base: SystemDefaults.TextStyles.SmallText
                                             }
@@ -1336,7 +1342,7 @@ NavigationPane {
                                                 background: Color.create("#26262c")
                                                 horizontalAlignment: HorizontalAlignment.Fill
                                                 preferredHeight: 2
-                                                topMargin: 8
+                                                topMargin: 6
                                             }
                                         }
                                     }
@@ -1515,8 +1521,8 @@ NavigationPane {
                             horizontalAlignment: HorizontalAlignment.Fill
                             leftPadding: 24
                             rightPadding: 24
-                            topPadding: 16
-                            bottomPadding: 16
+                            topPadding: 8
+                            bottomPadding: 8
                             layout: StackLayout {
                                 orientation: LayoutOrientation.LeftToRight
                             }
@@ -1535,7 +1541,7 @@ NavigationPane {
                             Label {
                                 text: (gPage.recommendMode ? "개념글 · " : "") + gPage.pageNo + "p"
                                 textStyle.color: Color.create("#c8cdea")
-                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                textStyle.base: SystemDefaults.TextStyles.SmallText
                                 verticalAlignment: VerticalAlignment.Center
                             }
                         }
@@ -1608,8 +1614,8 @@ NavigationPane {
                                             horizontalAlignment: HorizontalAlignment.Fill
                                             leftPadding: 24
                                             rightPadding: 24
-                                            topPadding: 8
-                                            bottomPadding: 8
+                                            topPadding: 6
+                                            bottomPadding: 6
 
                                             Container {
                                                 horizontalAlignment: HorizontalAlignment.Fill
@@ -1628,8 +1634,10 @@ NavigationPane {
                                                     text: ListItemData.title
                                                     multiline: true
                                                     leftMargin: 10
+                                                    bottomMargin: 0
                                                     textStyle.color: Color.create("#f2f2f4")
-                                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                                    textStyle.fontWeight: FontWeight.Bold
+                                                    textStyle.base: SystemDefaults.TextStyles.PrimaryText
                                                     layoutProperties: StackLayoutProperties {
                                                         spaceQuota: 1
                                                     }
@@ -1648,6 +1656,7 @@ NavigationPane {
 
                                             Container {
                                                 horizontalAlignment: HorizontalAlignment.Fill
+                                                topMargin: 0
                                                 layout: StackLayout {
                                                     orientation: LayoutOrientation.LeftToRight
                                                 }
@@ -1655,6 +1664,7 @@ NavigationPane {
                                                 Label {
                                                     text: ListItemData.nickIcon
                                                     visible: ListItemData.nickIcon.length > 0
+                                                    topMargin: 0
                                                     textStyle.color: Color.create("#8fa3ff")
                                                     textStyle.base: SystemDefaults.TextStyles.SmallText
                                                 }
@@ -1662,6 +1672,7 @@ NavigationPane {
                                                 Label {
                                                     text: ListItemData.meta
                                                     leftMargin: 8
+                                                    topMargin: 0
                                                     textStyle.color: Color.create("#6b6b74")
                                                     textStyle.base: SystemDefaults.TextStyles.SmallText
                                                     layoutProperties: StackLayoutProperties {
@@ -1674,7 +1685,7 @@ NavigationPane {
                                                 background: Color.create("#26262c")
                                                 horizontalAlignment: HorizontalAlignment.Fill
                                                 preferredHeight: 2
-                                                topMargin: 8
+                                                topMargin: 6
                                             }
                                         }
                                     }
@@ -2267,7 +2278,7 @@ NavigationPane {
                                 multiline: true
                                 topMargin: 2
                                 textStyle.color: Color.create("#dcdce2")
-                                textStyle.base: SystemDefaults.TextStyles.BodyText
+                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
                             }
 
                             Container {
@@ -2486,13 +2497,14 @@ NavigationPane {
                             horizontalAlignment: HorizontalAlignment.Fill
                             leftPadding: 24
                             rightPadding: 24
-                            topPadding: 14
-                            bottomPadding: 14
+                            topPadding: 8
+                            bottomPadding: 8
 
                             Label {
                                 text: aPage.pullArmed ? "놓으면 새로고침" : aPage.galleryName
                                 textStyle.color: aPage.pullArmed ? Color.White : Color.create("#c8cdea")
-                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                textStyle.fontWeight: FontWeight.Bold
+                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
                             }
                         }
 
@@ -2536,7 +2548,7 @@ NavigationPane {
                                     multiline: true
                                     textStyle.color: Color.create("#f2f2f4")
                                     textStyle.fontWeight: FontWeight.Bold
-                                    textStyle.base: SystemDefaults.TextStyles.TitleText
+                                    textStyle.base: SystemDefaults.TextStyles.BodyText
                                 }
 
                                 Label {
@@ -2599,7 +2611,7 @@ NavigationPane {
                                     topMargin: 16
                                     textStyle.color: Color.create("#ffb43a")
                                     textStyle.fontWeight: FontWeight.Bold
-                                    textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
                                 }
 
                                 Container {

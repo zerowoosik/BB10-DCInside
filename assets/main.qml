@@ -326,6 +326,12 @@ NavigationPane {
         page.start(url, title, refreshKind)
     }
 
+    function openImageViewer(kind, src, w, h) {
+        var page = (kind === "gif" ? gifViewerDef : imageViewerDef).createObject()
+        nav.push(page)
+        page.show(src, w, h)
+    }
+
     function typeLabel(t) {
         if (t === "M") {
             return "마이너"
@@ -628,6 +634,93 @@ NavigationPane {
             }
         },
 
+        // ================= fullscreen image viewer =================
+        ComponentDefinition {
+            id: imageViewerDef
+            Page {
+                id: ivPage
+
+                function show(src, w, h) {
+                    var dispW = 720
+                    var dispH = 720
+                    if (w > 0 && h > 0) {
+                        var scale = Math.min(720 / w, 720 / h)
+                        dispW = Math.max(1, Math.round(w * scale))
+                        dispH = Math.max(1, Math.round(h * scale))
+                    }
+                    ivImage.preferredWidth = dispW
+                    ivImage.preferredHeight = dispH
+                    ivImage.imageSource = "file://" + src
+                }
+
+                Container {
+                    background: Color.Black
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    layout: DockLayout {
+                    }
+
+                    ScrollView {
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Fill
+                        scrollViewProperties {
+                            scrollMode: ScrollMode.Both
+                            pinchToZoomEnabled: true
+                            minContentScale: 1.0
+                            maxContentScale: 6.0
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            verticalAlignment: VerticalAlignment.Fill
+                            layout: DockLayout {
+                            }
+
+                            ImageView {
+                                id: ivImage
+                                horizontalAlignment: HorizontalAlignment.Center
+                                verticalAlignment: VerticalAlignment.Center
+                                scalingMethod: ScalingMethod.AspectFit
+                            }
+                        }
+                    }
+                }
+            }
+        },
+
+        // ================= fullscreen gif viewer =================
+        ComponentDefinition {
+            id: gifViewerDef
+            Page {
+                id: gvPage
+
+                function show(src, w, h) {
+                    gvView.url = "file://" + src
+                }
+
+                Container {
+                    background: Color.Black
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+
+                    ScrollView {
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Fill
+                        scrollViewProperties {
+                            scrollMode: ScrollMode.Both
+                            pinchToZoomEnabled: true
+                            minContentScale: 1.0
+                            maxContentScale: 6.0
+                        }
+
+                        WebView {
+                            id: gvView
+                        }
+                    }
+                }
+            }
+        },
+
         // ================= in-app web page (글쓰기/댓글/삭제) =================
         // dcinside 글쓰기·댓글은 캡차와 난독화된 검증 코드가 페이지 JS로
         // 계산되므로, 실제 모바일 페이지를 그대로 띄우는 것이 안전하다.
@@ -681,19 +774,27 @@ NavigationPane {
                             }
                         }
 
-                        WebView {
-                            id: wView
+                        // WebView는 ScrollView로 감싸야 내용 스크롤이 가능하다
+                        ScrollView {
                             horizontalAlignment: HorizontalAlignment.Fill
                             layoutProperties: StackLayoutProperties {
                                 spaceQuota: 1
                             }
+                            scrollViewProperties {
+                                scrollMode: ScrollMode.Both
+                                pinchToZoomEnabled: true
+                            }
 
-                            onLoadingChanged: {
-                                if (loadRequest.status === WebLoadStatus.Succeeded
-                                        || loadRequest.status === WebLoadStatus.Failed) {
-                                    wPage.wLoading = false
-                                } else {
-                                    wPage.wLoading = true
+                            WebView {
+                                id: wView
+
+                                onLoadingChanged: {
+                                    if (loadRequest.status === WebLoadStatus.Succeeded
+                                            || loadRequest.status === WebLoadStatus.Failed) {
+                                        wPage.wLoading = false
+                                    } else {
+                                        wPage.wLoading = true
+                                    }
                                 }
                             }
                         }
@@ -1451,9 +1552,26 @@ NavigationPane {
                             property string imgKey: ""
                             property string loadState: "loading"
                             property string failReason: ""
+                            property string viewerKind: ""
+                            property string viewerSrc: ""
+                            property int natW: 0
+                            property int natH: 0
+                            // 배경이 있어야 컨테이너 전체가 탭 대상이 된다
+                            background: Color.create("#121216")
                             horizontalAlignment: HorizontalAlignment.Fill
                             topMargin: 14
                             bottomMargin: 6
+
+                            gestureHandlers: [
+                                TapHandler {
+                                    onTapped: {
+                                        if (imgSegRoot.viewerKind.length > 0) {
+                                            nav.openImageViewer(imgSegRoot.viewerKind,
+                                                    imgSegRoot.viewerSrc, imgSegRoot.natW, imgSegRoot.natH)
+                                        }
+                                    }
+                                }
+                            ]
 
                             Label {
                                 text: imgSegRoot.loadState === "loading"
@@ -1503,6 +1621,10 @@ NavigationPane {
                                 segImage.preferredHeight = size.h
                                 segImage.imageSource = "file://" + path
                                 segImage.visible = true
+                                viewerKind = "image"
+                                viewerSrc = path
+                                natW = w
+                                natH = h
                                 loadState = "done"
                             }
 
@@ -1512,6 +1634,10 @@ NavigationPane {
                                 segGif.preferredHeight = size.h
                                 segGif.url = "file://" + htmlPath
                                 segGif.visible = true
+                                viewerKind = "gif"
+                                viewerSrc = htmlPath
+                                natW = w
+                                natH = h
                                 loadState = "done"
                             }
 

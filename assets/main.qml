@@ -1,867 +1,1460 @@
 import bb.cascades 1.0
 import QtQuick 1.0
+import "dcagent.js" as Agent
 
 NavigationPane {
     id: nav
-    property string webMode: ""
-    property string webGalleryId: ""
-    property string webGalleryType: "G"
-    property string webGalleryName: ""
-    property string webPostNo: ""
-    property string webPostTitle: ""
-    property int webPageNo: 1
-    property bool webAppendMode: false
-    property bool webLoadingMore: false
+
+    // ---- bridge state ----
+    // bootPhase: 0 idle, 1 loading bridge page, 2 agent injected (waiting ack),
+    //            3 ready, 9 failed
+    property int bootPhase: 0
+    property bool bridgeReady: false
+    property bool bootFallbackTried: false
+    property int bootWaitTicks: 0
+    property string bridgeStatus: "연결 준비 중…"
+
+    // ---- request bookkeeping ----
+    property int reqSeq: 0
+    property int pendingCount: 0
+    property variant lastReqAt: 0
+    property variant reqQueue: []
+
+    // ---- page tracking ----
     property variant currentGalleryPage: null
+    property variant currentArticlePage: null
+    property variant currentSearchPage: null
+
     property string mobileUserAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-    property string desktopUserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
+
+    onCreationCompleted: {
+        dcClient.clearImageCache()
+        refreshRecent()
+        ensureBoot()
+    }
+
+    onPopTransitionEnded: {
+        if (page === currentGalleryPage) {
+            currentGalleryPage = null
+        }
+        if (page === currentArticlePage) {
+            currentArticlePage = null
+        }
+        if (page === currentSearchPage) {
+            currentSearchPage = null
+        }
+        page.destroy()
+    }
+
+    // ================= bridge control =================
+
+    function ensureBoot() {
+        if (bootPhase === 0 || bootPhase === 9) {
+            bootPhase = 1
+            bootWaitTicks = 0
+            bridgeStatus = "dcinside 연결 중…"
+            webBridge.settings.userAgent = mobileUserAgent
+            webBridge.settings.imageDownloadingEnabled = false
+            webBridge.url = bootFallbackTried
+                    ? "https://m.dcinside.com/"
+                    : "https://m.dcinside.com/robots.txt"
+        }
+    }
+
+    function bootRetry() {
+        if (! bootFallbackTried) {
+            bootFallbackTried = true
+            bootPhase = 1
+            bootWaitTicks = 0
+            bridgeStatus = "dcinside 연결 재시도 중…"
+            webBridge.url = "https://m.dcinside.com/"
+        } else {
+            bootPhase = 9
+            bridgeReady = false
+            bridgeStatus = "연결 실패 — 네트워크 확인 후 다시 시도하세요"
+            failAllPending("dcinside에 연결하지 못했습니다")
+        }
+    }
+
+    function reinjectAgent() {
+        bootPhase = 2
+        bootWaitTicks = 0
+        webBridge.evaluateJavaScript(Agent.source())
+    }
+
+    function nextSeq() {
+        reqSeq = reqSeq + 1
+        return reqSeq
+    }
+
+    function sendReq(req) {
+        pendingCount = pendingCount + 1
+        lastReqAt = (new Date()).getTime()
+        if (bridgeReady) {
+            execNow(req)
+        } else {
+            var qq = reqQueue
+            qq.push(req)
+            reqQueue = qq
+            ensureBoot()
+        }
+    }
+
+    function execNow(req) {
+        webBridge.evaluateJavaScript(
+            "window.__dc ? window.__dc.exec(" + JSON.stringify(JSON.stringify(req)) + ") : '__dc_gone__'")
+    }
+
+    function flushQueue() {
+        var qq = reqQueue
+        reqQueue = []
+        for (var i = 0; i < qq.length; i++) {
+            execNow(qq[i])
+        }
+        if (qq.length > 0) {
+            lastReqAt = (new Date()).getTime()
+        }
+    }
+
+    function requestList(galleryId, page, recommend, append) {
+        var req = {
+            op: "list",
+            seq: nextSeq(),
+            id: galleryId,
+            page: page,
+            recommend: recommend ? 1 : 0,
+            append: append ? 1 : 0
+        }
+        sendReq(req)
+        return req.seq
+    }
+
+    function requestArticle(galleryId, no) {
+        var req = { op: "article", seq: nextSeq(), id: galleryId, no: no }
+        sendReq(req)
+        return req.seq
+    }
+
+    function requestSearch(keyword) {
+        var req = { op: "search", seq: nextSeq(), keyword: keyword }
+        sendReq(req)
+        return req.seq
+    }
+
+    function pollTick() {
+        if (bootPhase === 1) {
+            bootWaitTicks = bootWaitTicks + 1
+            if (bootWaitTicks > 260) { // ~40s stuck loading
+                bootRetry()
+            }
+            return
+        }
+        if (bootPhase === 2) {
+            bootWaitTicks = bootWaitTicks + 1
+            webBridge.evaluateJavaScript(Agent.source())
+            if (bootWaitTicks > 45) { // ~7s without ready ack
+                bootRetry()
+            }
+            return
+        }
+        if (pendingCount > 0) {
+            webBridge.evaluateJavaScript("window.__dc ? window.__dc.take() : '__dc_gone__'")
+            if ((new Date()).getTime() - lastReqAt > 35000) {
+                failAllPending("응답 시간 초과 — 다시 시도해 주세요")
+            }
+        }
+    }
+
+    function handleBridgeResult(result) {
+        var text = result === undefined || result === null ? "" : "" + result
+        if (text === "__dc_ready__") {
+            if (bootPhase !== 3) {
+                bootPhase = 3
+                bridgeReady = true
+                bridgeStatus = "온라인"
+                flushQueue()
+            }
+            return
+        }
+        if (text === "__dc_gone__") {
+            bridgeReady = false
+            failAllPending("연결이 초기화되었습니다 — 새로고침해 주세요")
+            reinjectAgent()
+            return
+        }
+        if (text.length === 0 || text.charAt(0) !== "{") {
+            return
+        }
+        var msg
+        try {
+            msg = JSON.parse(text)
+        } catch (e) {
+            return
+        }
+        dispatch(msg)
+    }
+
+    function dispatch(msg) {
+        pendingCount = Math.max(0, pendingCount - 1)
+        if (msg.type === "list") {
+            if (currentGalleryPage !== null) {
+                currentGalleryPage.onListResult(msg)
+            }
+        } else if (msg.type === "article") {
+            if (currentArticlePage !== null) {
+                currentArticlePage.onArticleResult(msg)
+            }
+        } else if (msg.type === "search") {
+            if (currentSearchPage !== null) {
+                currentSearchPage.onSearchResult(msg)
+            }
+        } else if (msg.type === "error") {
+            var op = msg.req ? msg.req.op : ""
+            if (op === "list" && currentGalleryPage !== null) {
+                currentGalleryPage.onListError(msg)
+            } else if (op === "article" && currentArticlePage !== null) {
+                currentArticlePage.onArticleError(msg.message)
+            } else if (op === "search" && currentSearchPage !== null) {
+                currentSearchPage.onSearchError(msg.message)
+            }
+        }
+    }
+
+    function failAllPending(message) {
+        if (pendingCount <= 0 && reqQueue.length === 0) {
+            return
+        }
+        pendingCount = 0
+        reqQueue = []
+        if (currentGalleryPage !== null) {
+            currentGalleryPage.onListError({ message: message, req: null })
+        }
+        if (currentArticlePage !== null) {
+            currentArticlePage.onArticleError(message)
+        }
+        if (currentSearchPage !== null) {
+            currentSearchPage.onSearchError(message)
+        }
+    }
+
+    // ================= navigation actions =================
+
+    function refreshRecent() {
+        recentModel.clear()
+        var items = dcClient.recentGalleries()
+        for (var i = 0; i < items.length; i++) {
+            recentModel.append(items[i])
+        }
+        homePage.recentCount = items.length
+    }
+
+    function doSearch(keyword) {
+        var trimmed = ("" + (keyword || "")).replace(/^\s+|\s+$/g, "")
+        if (trimmed.length === 0) {
+            homePage.hint = "검색어를 입력해 주세요"
+            return
+        }
+        homePage.hint = ""
+        var page = searchPageDef.createObject()
+        currentSearchPage = page
+        nav.push(page)
+        page.start(trimmed)
+    }
+
+    function extractGalleryId(input) {
+        var s = ("" + (input || "")).replace(/^\s+|\s+$/g, "")
+        if (s.length === 0) {
+            return ""
+        }
+        var m = /[?&]id=([A-Za-z0-9_\-]+)/.exec(s)
+        if (m) {
+            return m[1]
+        }
+        m = /board\/([A-Za-z0-9_\-]+)/.exec(s)
+        if (m) {
+            return m[1]
+        }
+        if (/^[A-Za-z0-9_\-]+$/.test(s)) {
+            return s
+        }
+        return ""
+    }
+
+    function goDirect(input) {
+        var galleryId = extractGalleryId(input)
+        if (galleryId.length === 0) {
+            homePage.hint = "갤러리 ID 또는 주소를 입력해 주세요"
+            return
+        }
+        homePage.hint = ""
+        openGallery(galleryId, galleryId, "G")
+    }
+
+    function openGallery(galleryId, galleryName, galleryType) {
+        var page = galleryPageDef.createObject()
+        currentGalleryPage = page
+        nav.push(page)
+        page.start(galleryId, galleryType || "G", galleryName || galleryId)
+        dcClient.rememberGallery(galleryId, galleryType || "G", galleryName || galleryId)
+    }
+
+    function openArticle(galleryId, galleryName, postNo, postTitle) {
+        var page = articlePageDef.createObject()
+        currentArticlePage = page
+        nav.push(page)
+        page.start(galleryId, galleryName, postNo, postTitle)
+    }
+
+    function typeLabel(t) {
+        if (t === "M") {
+            return "마이너"
+        }
+        if (t === "MI") {
+            return "미니"
+        }
+        if (t === "PR") {
+            return "인물"
+        }
+        return "정식"
+    }
+
+    // ================= home =================
 
     Page {
         id: homePage
-        titleBar: TitleBar {
-            title: "DCInside"
-        }
+        property string hint: ""
+        property int recentCount: 0
 
         Container {
-            background: Color.Black
+            background: Color.create("#121216")
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: VerticalAlignment.Fill
-            leftPadding: 18
-            rightPadding: 18
-            topPadding: 16
-            bottomPadding: 12
 
-            Label {
-                text: "dcinside.com"
-                textStyle.base: SystemDefaults.TextStyles.BigText
-                textStyle.color: Color.White
-                horizontalAlignment: HorizontalAlignment.Center
-            }
-
+            // header
             Container {
-                topMargin: 12
+                background: Color.create("#3b4890")
+                horizontalAlignment: HorizontalAlignment.Fill
+                leftPadding: 24
+                rightPadding: 24
+                topPadding: 20
+                bottomPadding: 20
                 layout: StackLayout {
                     orientation: LayoutOrientation.LeftToRight
                 }
+
+                Label {
+                    text: "DC인사이드"
+                    textStyle.color: Color.White
+                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.base: SystemDefaults.TextStyles.TitleText
+                    verticalAlignment: VerticalAlignment.Center
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                }
+
+                Label {
+                    text: nav.bootPhase === 3 ? "온라인" : (nav.bootPhase === 9 ? "오프라인" : "연결중…")
+                    textStyle.color: nav.bootPhase === 3 ? Color.create("#9fe8a8")
+                            : (nav.bootPhase === 9 ? Color.create("#ff8f7a") : Color.create("#c8cdea"))
+                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                    verticalAlignment: VerticalAlignment.Center
+                }
+            }
+
+            // search row
+            Container {
                 horizontalAlignment: HorizontalAlignment.Fill
+                leftPadding: 24
+                rightPadding: 24
+                topPadding: 20
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
 
                 TextField {
                     id: searchField
-                    hintText: "갤러리 & 통합검색"
+                    hintText: "갤러리 검색 · ID/주소 입력"
+                    verticalAlignment: VerticalAlignment.Center
                     layoutProperties: StackLayoutProperties {
                         spaceQuota: 1
+                    }
+                    input {
+                        submitKey: SubmitKey.Search
+                        onSubmitted: nav.doSearch(searchField.text)
                     }
                 }
 
                 Button {
                     text: "검색"
-                    onClicked: openSearchViaWeb(searchField.text)
+                    preferredWidth: 150
+                    leftMargin: 10
+                    verticalAlignment: VerticalAlignment.Center
+                    onClicked: nav.doSearch(searchField.text)
+                }
+            }
+
+            // quick actions
+            Container {
+                horizontalAlignment: HorizontalAlignment.Fill
+                leftPadding: 24
+                rightPadding: 24
+                topPadding: 12
+                layout: StackLayout {
+                    orientation: LayoutOrientation.LeftToRight
+                }
+
+                Button {
+                    text: "실시간 베스트"
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: nav.openGallery("dcbest", "실시간 베스트", "G")
+                }
+
+                Button {
+                    text: "ID로 이동"
+                    leftMargin: 10
+                    layoutProperties: StackLayoutProperties {
+                        spaceQuota: 1
+                    }
+                    onClicked: nav.goDirect(searchField.text)
                 }
             }
 
             Container {
-                topMargin: 10
+                horizontalAlignment: HorizontalAlignment.Fill
+                leftPadding: 24
+                rightPadding: 24
+
+                Label {
+                    text: homePage.hint
+                    visible: homePage.hint.length > 0
+                    topMargin: 8
+                    textStyle.color: Color.create("#ffb43a")
+                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                }
+
+                // recent galleries
+                Label {
+                    text: "최근 방문한 갤러리"
+                    topMargin: 26
+                    textStyle.color: Color.create("#8f8f98")
+                    textStyle.fontWeight: FontWeight.Bold
+                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                }
+
+                Label {
+                    text: "아직 방문한 갤러리가 없습니다.\n갤러리를 검색하거나 실시간 베스트로 시작해 보세요."
+                    visible: homePage.recentCount === 0
+                    multiline: true
+                    topMargin: 12
+                    textStyle.color: Color.create("#5c5c66")
+                    textStyle.base: SystemDefaults.TextStyles.BodyText
+                }
+            }
+
+            ListView {
+                id: recentList
+                horizontalAlignment: HorizontalAlignment.Fill
+                topMargin: 6
+                layoutProperties: StackLayoutProperties {
+                    spaceQuota: 1
+                }
+                dataModel: ArrayDataModel {
+                    id: recentModel
+                }
+                function itemType(data, indexPath) {
+                    return "recent"
+                }
+                listItemComponents: [
+                    ListItemComponent {
+                        type: "recent"
+                        Container {
+                            leftPadding: 24
+                            rightPadding: 24
+                            topPadding: 16
+                            bottomPadding: 16
+
+                            Label {
+                                text: ListItemData.name
+                                textStyle.color: Color.create("#8fa3ff")
+                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                            }
+
+                            Label {
+                                text: ListItemData.id
+                                topMargin: 2
+                                textStyle.color: Color.create("#6b6b74")
+                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                            }
+
+                            Container {
+                                background: Color.create("#26262c")
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                preferredHeight: 2
+                                topMargin: 14
+                            }
+                        }
+                    }
+                ]
+                onTriggered: {
+                    var item = dataModel.data(indexPath)
+                    nav.openGallery(item.id, item.name, item.type)
+                }
+            }
+
+            // bridge status footer
+            Container {
+                horizontalAlignment: HorizontalAlignment.Fill
+                leftPadding: 24
+                rightPadding: 24
+                topPadding: 8
+                bottomPadding: 10
                 layout: StackLayout {
                     orientation: LayoutOrientation.LeftToRight
                 }
-                horizontalAlignment: HorizontalAlignment.Fill
 
-                TextField {
-                    id: directGallery
-                    hintText: "갤주소 이동"
+                ActivityIndicator {
+                    running: nav.bootPhase === 1 || nav.bootPhase === 2 || nav.pendingCount > 0
+                    visible: running
+                    preferredWidth: 60
+                    preferredHeight: 60
+                    verticalAlignment: VerticalAlignment.Center
+                }
+
+                Label {
+                    text: nav.bridgeStatus
+                    leftMargin: 10
+                    verticalAlignment: VerticalAlignment.Center
+                    textStyle.color: Color.create("#6b6b74")
+                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
                     layoutProperties: StackLayoutProperties {
                         spaceQuota: 1
                     }
                 }
 
                 Button {
-                    text: "이동"
-                    onClicked: openGalleryViaWeb(directGallery.text, "G", directGallery.text)
-                }
-            }
-
-            Label {
-                text: "최근 방문"
-                textStyle.fontWeight: FontWeight.Bold
-                textStyle.color: Color.White
-                topMargin: 22
-            }
-
-            ListView {
-                id: recentList
-                dataModel: ArrayDataModel {
-                    id: recentModel
-                }
-                horizontalAlignment: HorizontalAlignment.Fill
-                layoutProperties: StackLayoutProperties {
-                    spaceQuota: 1
-                }
-                function itemType(data, indexPath) {
-                    return "recent"
-                }
-
-                listItemComponents: [
-                    ListItemComponent {
-                        type: "recent"
-                        Container {
-                            background: Color.Black
-                            leftPadding: 10
-                            rightPadding: 10
-                            topPadding: 14
-                            bottomPadding: 14
-
-                            Label {
-                                text: ListItemData.name
-                                textStyle.color: Color.White
-                                textStyle.base: SystemDefaults.TextStyles.TitleText
-                            }
-
-                            Label {
-                                text: ListItemData.id + " / " + ListItemData.type
-                                textStyle.color: Color.create("#8a8a8a")
-                            }
-
-                            Divider {}
-                        }
+                    text: "재연결"
+                    visible: nav.bootPhase === 9
+                    verticalAlignment: VerticalAlignment.Center
+                    onClicked: {
+                        nav.bootFallbackTried = false
+                        nav.ensureBoot()
                     }
-                ]
-
-                onTriggered: {
-                    var item = dataModel.data(indexPath)
-                    openGalleryViaWeb(item.id, item.type, item.name)
                 }
             }
 
-            Label {
-                id: statusLabel
-                multiline: true
-                textStyle.color: Color.create("#8a8a8a")
-                topMargin: 8
-            }
-
-            ActivityIndicator {
-                id: busy
-                horizontalAlignment: HorizontalAlignment.Center
-                running: false
-                visible: running
-            }
-
+            // hidden crawling bridge — loads one tiny page, then only XHR
             WebView {
                 id: webBridge
-                preferredWidth: 980
+                preferredWidth: 320
                 preferredHeight: 1
                 opacity: 0.01
 
                 onLoadingChanged: {
-                    if (webMode.length === 0) {
-                        return
-                    }
-
                     if (loadRequest.status === WebLoadStatus.Succeeded) {
-                        statusLabel.text = "Parsing page..."
-                        if (webMode === "search") {
-                            webBridge.evaluateJavaScript(searchExtractScript())
-                        } else if (webMode === "gallery") {
-                            webBridge.evaluateJavaScript(galleryExtractScript())
-                        } else if (webMode === "article") {
-                            webBridge.evaluateJavaScript(articleExtractScript())
+                        if (nav.bootPhase === 1) {
+                            nav.reinjectAgent()
                         }
                     } else if (loadRequest.status === WebLoadStatus.Failed) {
-                        if (webAppendMode && currentGalleryPage !== null) {
-                            currentGalleryPage.finishLoadingMore(false)
+                        if (nav.bootPhase === 1) {
+                            nav.bootRetry()
                         }
-                        webMode = ""
-                        webAppendMode = false
-                        webLoadingMore = false
-                        busy.running = false
-                        statusLabel.text = "WebView load failed: " + loadRequest.url
                     }
                 }
 
                 onJavaScriptResult: {
-                    handleWebResult(result)
+                    nav.handleBridgeResult(result)
                 }
             }
         }
-    }
-
-    onCreationCompleted: {
-        refreshRecent()
-    }
-
-    function refreshRecent() {
-        recentModel.clear()
-        var items = dcClient.recentGalleries()
-        for (var i = 0; i < items.length; ++i) {
-            recentModel.append(items[i])
-        }
-    }
-
-    function openSearchViaWeb(keyword) {
-        var trimmed = (keyword || "").replace(/^\s+|\s+$/g, "")
-        if (trimmed.length === 0) {
-            statusLabel.text = "Enter a search word."
-            return
-        }
-
-        webMode = "search"
-        webAppendMode = false
-        webLoadingMore = false
-        busy.running = true
-        statusLabel.text = "검색 불러오는 중..."
-        var encoded = encodeURIComponent(trimmed).replace(/%/g, ".")
-        webBridge.url = "https://search.dcinside.com/autocomplete?callback=dc&q=gallery&t=" + (new Date()).getTime() + "&k=" + encoded
-    }
-
-    function openGalleryViaWeb(galleryId, galleryType, galleryName, pageNo) {
-        var trimmed = (galleryId || "").replace(/^\s+|\s+$/g, "")
-        if (trimmed.length === 0) {
-            statusLabel.text = "Gallery ID is empty."
-            return
-        }
-
-        var requestedPage = parseInt(pageNo, 10)
-        if (isNaN(requestedPage) || requestedPage < 1) {
-            requestedPage = 1
-        }
-
-        webMode = "gallery"
-        webAppendMode = false
-        webLoadingMore = false
-        currentGalleryPage = null
-        webGalleryId = trimmed
-        webGalleryType = galleryType && galleryType.length > 0 ? galleryType : "G"
-        webGalleryName = galleryName && galleryName.length > 0 ? galleryName : trimmed
-        webPageNo = requestedPage
-        dcClient.rememberGallery(webGalleryId, webGalleryType, webGalleryName)
-        busy.running = true
-        statusLabel.text = "갤러리 " + webPageNo + "페이지 불러오는 중..."
-        prepareGalleryBridge()
-        webBridge.url = galleryUrl(webGalleryId, webGalleryType, webPageNo)
-    }
-
-    function loadMoreGalleryViaWeb(galleryId, galleryType, galleryName, pageNo) {
-        if (webMode.length > 0 || webLoadingMore) {
-            return
-        }
-
-        var requestedPage = parseInt(pageNo, 10)
-        if (isNaN(requestedPage) || requestedPage < 1) {
-            return
-        }
-
-        webMode = "gallery"
-        webAppendMode = true
-        webLoadingMore = true
-        webGalleryId = galleryId
-        webGalleryType = galleryType && galleryType.length > 0 ? galleryType : "G"
-        webGalleryName = galleryName && galleryName.length > 0 ? galleryName : galleryId
-        webPageNo = requestedPage
-        busy.running = true
-        statusLabel.text = "다음 페이지 불러오는 중..."
-        prepareGalleryBridge()
-        webBridge.url = galleryUrl(webGalleryId, webGalleryType, webPageNo)
-    }
-
-    function openPostViaWeb(postNo, postTitle) {
-        if (webGalleryId.length === 0 || !postNo) {
-            return
-        }
-
-        webMode = "article"
-        webAppendMode = false
-        webLoadingMore = false
-        webPostNo = postNo
-        webPostTitle = postTitle || ""
-        busy.running = true
-        statusLabel.text = "글 불러오는 중..."
-        prepareArticleBridge()
-        webBridge.url = articleUrl(webGalleryId, webGalleryType, webPostNo)
-    }
-
-    function prepareGalleryBridge() {
-        webBridge.settings.userAgent = mobileUserAgent
-        webBridge.settings.imageDownloadingEnabled = false
-    }
-
-    function prepareArticleBridge() {
-        webBridge.settings.userAgent = desktopUserAgent
-        webBridge.settings.imageDownloadingEnabled = false
-    }
-
-    function galleryUrl(galleryId, galleryType, pageNo) {
-        var encoded = encodeURIComponent(galleryId)
-        var page = pageNo && pageNo > 0 ? pageNo : 1
-        return "https://m.dcinside.com/board/" + encoded + "?page=" + page
-    }
-
-    function articleUrl(galleryId, galleryType, postNo) {
-        var encoded = encodeURIComponent(galleryId)
-        var page = webPageNo > 0 ? webPageNo : 1
-        if (galleryType === "M") {
-            return "https://gall.dcinside.com/mgallery/board/view/?id=" + encoded + "&no=" + encodeURIComponent(postNo) + "&page=" + page
-        }
-        if (galleryType === "MI") {
-            return "https://gall.dcinside.com/mini/board/view/?id=" + encoded + "&no=" + encodeURIComponent(postNo) + "&page=" + page
-        }
-        if (galleryType === "PR") {
-            return "https://gall.dcinside.com/person/board/view/?id=" + encoded + "&no=" + encodeURIComponent(postNo) + "&page=" + page
-        }
-        return "https://gall.dcinside.com/board/view/?id=" + encoded + "&no=" + encodeURIComponent(postNo) + "&page=" + page
-    }
-
-    function searchExtractScript() {
-        return [
-            "(function(){",
-            "var text=document.body ? (document.body.innerText || document.body.textContent || '') : '';",
-            "return encodeURIComponent(text);",
-            "})()"
-        ].join("\n")
-    }
-
-    function galleryExtractScript() {
-        return [
-            "(function(){",
-            "var html=document.documentElement?document.documentElement.innerHTML:'';",
-            "function clean(s){return (s||'').replace(/&nbsp;/g,' ').replace(/\\s+/g,' ').replace(/^\\s+|\\s+$/g,'');}",
-            "function decodeHtml(s){var t=document.createElement('textarea');t.innerHTML=s||'';return t.value||s||'';}",
-            "function strip(s){return clean(decodeHtml((s||'').replace(/<script[\\s\\S]*?<\\/script>/gi,' ').replace(/<style[\\s\\S]*?<\\/style>/gi,' ').replace(/<[^>]+>/g,' ')));}",
-            "function cap(s,re){var m=re.exec(s||'');return m?m[1]:'';}",
-            "function td(row,c){var re=new RegExp('<td\\\\b[^>]*class=\\\"[^\\\"]*'+c+'[^\\\"]*\\\"[^>]*>([\\\\s\\\\S]*?)<\\\\/td>','i');var m=re.exec(row||'');return m?m[1]:'';}",
-            "function cellText(row,c){return strip(td(row,c));}",
-            "function attr(s,n){var re=new RegExp(n+'=\\\"([^\\\"]*)\\\"','i');return cap(s,re);}",
-            "function titleFrom(row,no){var h=td(row,'gall_tit');var m=/<a\\b[^>]*href=\\\"[^\\\"]*view\\/[^\"]*\\\"[^>]*>([\\s\\S]*?)<\\/a>/i.exec(h);var title=m?strip(m[1]):strip(h);if(!title){title=strip(row).replace(no,'');}return clean(title);}",
-            "var posts=[];",
-            "function nodeText(n){return n?clean(n.textContent||n.innerText||''):'';}",
-            "function readMobile(){var rows=document.querySelectorAll('.gall-detail-lst>li');for(var i=0;i<rows.length;i++){var li=rows[i];var cls=li.className||'';if(cls.indexOf('adv')>=0){continue;}var a=li.querySelector('a.lt[href]');if(!a){continue;}var href=a.getAttribute('href')||'';var nm=/\\/([0-9]+)(?:\\?|#|$)/.exec(href);if(!nm){continue;}var no=nm[1];var title=nodeText(li.querySelector('.subjectin'));if(!title){continue;}var info=li.querySelectorAll('.ginfo li');var writer=info.length>0?nodeText(info[0]):'';var date=info.length>1?nodeText(info[1]):'';var views=info.length>2?nodeText(info[2]).replace(/[^0-9]/g,''):'';var recommend=info.length>3?nodeText(info[3]).replace(/[^0-9]/g,''):'';var c=nodeText(li.querySelector('.rt .ct'));if(c==='0'){c='';}posts.push({no:no,title:title,writer:writer,date:date,views:views,recommend:recommend,comments:c});}}",
-            "readMobile();",
-            "if(posts.length>0){return encodeURIComponent(JSON.stringify({posts:posts,page:1,source:'mobile'}));}",
-            "var rowRe=/<tr\\b([^>]*class=\\\"[^\\\"]*ub-content[^\\\"]*\\\"[^>]*)>([\\s\\S]*?)<\\/tr>/gi;",
-            "var match;",
-            "while((match=rowRe.exec(html))!==null){",
-            "var attrs=match[1]||'';var row=match[2]||'';var no=attr(attrs,'data-no');if(!/^\\d+$/.test(no)){continue;}",
-            "var comments=cellText(row,'reply_num');var cm=comments.match(/\\[([^\\]]+)\\]/);",
-            "var writerCell=td(row,'gall_writer');var writer=attr(writerCell,'data-nick')||attr(writerCell,'user_name')||strip(writerCell);",
-            "posts.push({no:no,title:titleFrom(row,no),writer:writer,date:cellText(row,'gall_date'),views:cellText(row,'gall_count'),recommend:cellText(row,'gall_recommend'),comments:cm?cm[1]:''});",
-            "}",
-            "return encodeURIComponent(JSON.stringify({posts:posts,page:1}));",
-            "})()"
-        ].join("\n")
-    }
-
-    function articleExtractScript() {
-        return [
-            "(function(){",
-            "function clean(s){return (s||'').replace(/\\s+/g,' ').replace(/^\\s+|\\s+$/g,'');}",
-            "function txt(root,sel){var e=root.querySelector(sel);return e?clean(e.innerText||e.textContent):'';}",
-            "function bodyTxt(root,sel){var e=root.querySelector(sel);return e?(e.innerText||e.textContent||'').replace(/\\r/g,'').replace(/[\\t ]+/g,' ').replace(/\\n[\\t ]+/g,'\\n').replace(/^\\s+|\\s+$/g,''):'';}",
-            "var article={title:txt(document,'.title_subject'),writer:txt(document,'.gall_writer'),date:txt(document,'.gall_date'),views:txt(document,'.gall_count'),recommend:txt(document,'.gall_reply_num'),body:bodyTxt(document,'.write_div')};",
-            "var rows=document.querySelectorAll('.cmt_list li,.comment_wrap li,.reply_list li');",
-            "var comments=[];",
-            "for(var i=0;i<rows.length;i++){",
-            "var r=rows[i];var memo=txt(r,'.usertxt')||txt(r,'.ub-word')||txt(r,'p');if(memo.length===0){continue;}",
-            "comments.push({no:r.getAttribute('data-no')||'',name:txt(r,'.nickname')||txt(r,'.gall_writer'),ip:txt(r,'.ip'),date:txt(r,'.date_time')||txt(r,'.reg_date')||txt(r,'.date'),memo:memo,depth:0});",
-            "}",
-            "return encodeURIComponent(JSON.stringify({article:article,comments:comments}));",
-            "})()"
-        ].join("\n")
-    }
-
-    function handleWebResult(result) {
-        var text = result === undefined || result === null ? "" : "" + result
-        try {
-            text = decodeURIComponent(text)
-        } catch (decodeError) {
-        }
-
-        try {
-            if (webMode === "search") {
-                handleSearchText(text)
-            } else if (webMode === "gallery") {
-                handleGalleryText(text)
-            } else if (webMode === "article") {
-                handleArticleText(text)
-            }
-        } catch (e) {
-            if (webAppendMode && currentGalleryPage !== null) {
-                currentGalleryPage.finishLoadingMore(false)
-            }
-            webAppendMode = false
-            webLoadingMore = false
-            webMode = ""
-            busy.running = false
-            statusLabel.text = "WebView parse error: " + e
-        }
-    }
-
-    function handleSearchText(text) {
-        var open = text.indexOf("(")
-        var close = text.lastIndexOf(")")
-        if (open >= 0 && close > open) {
-            text = text.substring(open + 1, close)
-        }
-        var root = JSON.parse(text)
-        var galleries = root.gallery || {}
-        var items = []
-        for (var key in galleries) {
-            if (!/^\d+$/.test(key)) {
-                continue
-            }
-            var src = galleries[key]
-            var rank = src.rank ? "" + src.rank : ""
-            var posts = src.total_post ? "" + src.total_post : ""
-            var line2 = (src.name || "") + (rank.length > 0 ? "   rank " + rank : "") + (posts.length > 0 ? "   posts " + posts : "")
-            items.push({id:src.name || "",name:src.ko_name || src.name || "",type:src.gall_type || "G",posts:posts,rank:rank,line2:line2,link:src.link || ""})
-        }
-        var page = searchPageDefinition.createObject()
-        page.setResults(items)
-        nav.push(page)
-        webMode = ""
-        webAppendMode = false
-        webLoadingMore = false
-        busy.running = false
-        statusLabel.text = items.length === 0 ? "검색 결과가 없습니다." : ""
-    }
-
-    function handleGalleryText(text) {
-        var root = JSON.parse(text)
-        var posts = root.posts || root
-        if (webAppendMode) {
-            if (currentGalleryPage !== null) {
-                currentGalleryPage.appendPosts(posts, webPageNo)
-            }
-            webMode = ""
-            webAppendMode = false
-            webLoadingMore = false
-            busy.running = false
-            statusLabel.text = posts.length === 0 ? "더 불러올 글이 없습니다." : ""
-            return
-        }
-        if (posts.length === 0 && webGalleryType === "G") {
-            openGalleryViaWeb(webGalleryId, "M", webGalleryName, webPageNo)
-            return
-        }
-        var page = galleryPageDefinition.createObject()
-        page.setPosts(webGalleryId, webGalleryType, webGalleryName, posts, webPageNo)
-        currentGalleryPage = page
-        nav.push(page)
-        webMode = ""
-        webAppendMode = false
-        webLoadingMore = false
-        busy.running = false
-        statusLabel.text = posts.length === 0 ? "글 목록이 비었습니다." : ""
-    }
-
-    function handleArticleText(text) {
-        var root = JSON.parse(text)
-        var article = root.article || {}
-        if (!article.title || article.title.length === 0) {
-            article.title = webPostTitle
-        }
-        if (!article.body) {
-            article.body = ""
-        }
-        var page = articlePageDefinition.createObject()
-        page.setArticle(article, root.comments || [])
-        nav.push(page)
-        webMode = ""
-        webAppendMode = false
-        webLoadingMore = false
-        busy.running = false
-        statusLabel.text = ""
     }
 
     attachedObjects: [
-        ComponentDefinition {
-            id: searchPageDefinition
-            Page {
-                titleBar: TitleBar {
-                    title: "검색"
-                }
-
-                Container {
-                    background: Color.Black
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    verticalAlignment: VerticalAlignment.Fill
-
-                    ListView {
-                        dataModel: ArrayDataModel {
-                            id: searchModel
-                        }
-                        horizontalAlignment: HorizontalAlignment.Fill
-                        verticalAlignment: VerticalAlignment.Fill
-                        function itemType(data, indexPath) {
-                            return "gallery"
-                        }
-
-                        listItemComponents: [
-                            ListItemComponent {
-                                type: "gallery"
-                                Container {
-                                    background: Color.Black
-                                    leftPadding: 22
-                                    rightPadding: 22
-                                    topPadding: 18
-                                    bottomPadding: 18
-
-                                    Label {
-                                        text: ListItemData.name
-                                        textStyle.color: Color.create("#d8d8d8")
-                                        textStyle.base: SystemDefaults.TextStyles.TitleText
-                                    }
-
-                                    Label {
-                                        text: ListItemData.line2
-                                        textStyle.color: Color.create("#8a8a8a")
-                                    }
-
-                                    Divider {}
-                                }
-                            }
-                        ]
-
-                        onTriggered: {
-                            var item = dataModel.data(indexPath)
-                            nav.openGalleryViaWeb(item.id, item.type, item.name)
-                        }
-                    }
-                }
-
-                function setResults(items) {
-                    searchModel.clear()
-                    for (var i = 0; i < items.length; ++i) {
-                        var item = items[i] || {}
-                        if (!item.line2 || item.line2.length === 0) {
-                            item.line2 = (item.id || "") + (item.posts ? "   posts " + item.posts : "")
-                        }
-                        searchModel.append(item)
-                    }
-                }
-            }
-        },
-
-        ComponentDefinition {
-            id: galleryPageDefinition
-            Page {
-                id: galleryPage
-                property string galleryId
-                property string galleryType
-                property string galleryName
-                property int pageNo: 1
-                property bool loadingMore: false
-                property bool hasMore: true
-                property int postCount: 0
-
-                titleBar: TitleBar {
-                    title: galleryName.length > 0 ? galleryName : galleryId
-                }
-
-                actions: [
-                    ActionItem {
-                        title: "Refresh"
-                        ActionBar.placement: ActionBarPlacement.OnBar
-                        onTriggered: nav.openGalleryViaWeb(galleryId, galleryType, galleryName, pageNo)
-                    }
-                ]
-
-                Container {
-                    background: Color.Black
-                    horizontalAlignment: HorizontalAlignment.Fill
-                    verticalAlignment: VerticalAlignment.Fill
-
-                    Container {
-                        background: Color.create("#202020")
-                        horizontalAlignment: HorizontalAlignment.Fill
-                        leftPadding: 20
-                        rightPadding: 20
-                        topPadding: 12
-                        bottomPadding: 10
-
-                        Label {
-                            text: (galleryName.length > 0 ? galleryName : galleryId) + "  /  page " + pageNo
-                            textStyle.color: Color.create("#d8d8d8")
-                            textStyle.fontWeight: FontWeight.Bold
-                        }
-                    }
-
-                    ListView {
-                        id: postList
-                        dataModel: ArrayDataModel {
-                            id: postModel
-                        }
-                        horizontalAlignment: HorizontalAlignment.Fill
-                        verticalAlignment: VerticalAlignment.Fill
-                        layoutProperties: StackLayoutProperties {
-                            spaceQuota: 1
-                        }
-                        function itemType(data, indexPath) {
-                            return "post"
-                        }
-
-                        listItemComponents: [
-                            ListItemComponent {
-                                type: "post"
-                                Container {
-                                    background: Color.Black
-                                    leftPadding: 22
-                                    rightPadding: 22
-                                    topPadding: 14
-                                    bottomPadding: 10
-
-                                    Label {
-                                        text: ListItemData.line1
-                                        multiline: true
-                                        textStyle.color: Color.create("#eeeeee")
-                                        textStyle.base: SystemDefaults.TextStyles.TitleText
-                                    }
-
-                                    Label {
-                                        text: ListItemData.line2
-                                        multiline: true
-                                        textStyle.color: Color.create("#8a8a8a")
-                                        textStyle.base: SystemDefaults.TextStyles.BodyText
-                                    }
-
-                                    Divider {}
-                                }
-                            }
-                        ]
-
-                        attachedObjects: [
-                            ListScrollStateHandler {
-                                onAtEndChanged: {
-                                    if (atEnd) {
-                                        galleryPage.requestNextPage()
-                                    }
-                                }
-                            }
-                        ]
-
-                        onTriggered: {
-                            var item = dataModel.data(indexPath)
-                            nav.openPostViaWeb(item.no, item.title)
-                        }
-                    }
-
-                    Label {
-                        id: loadingMoreLabel
-                        horizontalAlignment: HorizontalAlignment.Fill
-                        textStyle.color: Color.create("#8a8a8a")
-                        textStyle.textAlign: TextAlign.Center
-                        topMargin: 6
-                        bottomMargin: 8
-                    }
-                }
-
-                function setPosts(galleryKey, type, galleryTitle, posts, currentPage) {
-                    galleryId = galleryKey
-                    galleryType = type
-                    galleryName = galleryTitle
-                    pageNo = currentPage && currentPage > 0 ? currentPage : 1
-                    loadingMore = false
-                    hasMore = true
-                    postCount = 0
-                    postModel.clear()
-                    appendPosts(posts, pageNo)
-                }
-
-                function requestNextPage() {
-                    if (loadingMore || !hasMore || postCount <= 0) {
-                        return
-                    }
-
-                    loadingMore = true
-                    loadingMoreLabel.text = "Loading page " + (pageNo + 1) + "..."
-                    nav.loadMoreGalleryViaWeb(galleryId, galleryType, galleryName, pageNo + 1)
-                }
-
-                function finishLoadingMore(moreAvailable) {
-                    loadingMore = false
-                    hasMore = moreAvailable
-                    loadingMoreLabel.text = moreAvailable ? "" : "End of list"
-                }
-
-                function appendPosts(posts, loadedPage) {
-                    pageNo = loadedPage && loadedPage > 0 ? loadedPage : pageNo
-                    if (!posts || posts.length === 0) {
-                        finishLoadingMore(false)
-                        return
-                    }
-
-                    for (var i = 0; i < posts.length; ++i) {
-                        appendPost(posts[i])
-                    }
-                    finishLoadingMore(true)
-                }
-
-                function appendPost(post) {
-                    post = post || {}
-                    var postNo = post.no ? "" + post.no : ""
-                    var postTitle = post.title ? "" + post.title : "[title empty]"
-                    var postWriter = post.writer ? "" + post.writer : ""
-                    var postDate = post.date ? "" + post.date : ""
-                    var postViews = post.views ? "" + post.views : ""
-                    var postRecommend = post.recommend ? "" + post.recommend : ""
-                    var postComments = post.comments ? "" + post.comments : ""
-                    var meta = postWriter
-                    if (postViews.length > 0) {
-                        meta += (meta.length > 0 ? " | " : "") + "views " + postViews
-                    }
-                    if (postRecommend.length > 0) {
-                        meta += (meta.length > 0 ? " | " : "") + "up " + postRecommend
-                    }
-                    if (postDate.length > 0) {
-                        meta += (meta.length > 0 ? " | " : "") + postDate
-                    }
-                    postModel.append({
-                        no: postNo,
-                        title: postTitle,
-                        line1: postTitle + (postComments.length > 0 ? " [" + postComments + "]" : ""),
-                        line2: meta
-                    })
-                    postCount = postCount + 1
-                }
-            }
-        },
-
-        ComponentDefinition {
-            id: articlePageDefinition
-            Page {
-                titleBar: TitleBar {
-                    title: articleTitle.text.length > 0 ? articleTitle.text : "Post"
-                }
-
-                ScrollView {
-                    Container {
-                        background: Color.Black
-                        leftPadding: 22
-                        rightPadding: 22
-                        topPadding: 18
-                        bottomPadding: 20
-
-                        Label {
-                            id: articleTitle
-                            multiline: true
-                            textStyle.base: SystemDefaults.TextStyles.TitleText
-                            textStyle.color: Color.create("#eeeeee")
-                        }
-
-                        Label {
-                            id: articleMeta
-                            multiline: true
-                            textStyle.color: Color.create("#8a8a8a")
-                            topMargin: 4
-                        }
-
-                        Divider {
-                            topMargin: 10
-                            bottomMargin: 10
-                        }
-
-                        Label {
-                            id: articleBody
-                            multiline: true
-                            textStyle.base: SystemDefaults.TextStyles.BodyText
-                            textStyle.color: Color.create("#eeeeee")
-                        }
-
-                        Divider {
-                            topMargin: 22
-                            bottomMargin: 10
-                        }
-
-                        Label {
-                            text: "Comments"
-                            textStyle.fontWeight: FontWeight.Bold
-                            textStyle.color: Color.create("#d8d8d8")
-                        }
-
-                        ListView {
-                            dataModel: ArrayDataModel {
-                                id: commentModel
-                            }
-                            preferredHeight: 900
-                            function itemType(data, indexPath) {
-                                return "comment"
-                            }
-
-                            listItemComponents: [
-                                ListItemComponent {
-                                    type: "comment"
-                                    Container {
-                                        background: Color.Black
-                                        leftPadding: 2
-                                        rightPadding: 2
-                                        topPadding: 10
-                                        bottomPadding: 10
-
-                                        Label {
-                                            text: ListItemData.name + ((ListItemData.ip || "").length > 0 ? "(" + ListItemData.ip + ")" : "") + " / " + ListItemData.date
-                                            textStyle.fontWeight: FontWeight.Bold
-                                            textStyle.color: Color.create("#d8d8d8")
-                                        }
-
-                                        Label {
-                                            text: ListItemData.memo
-                                            multiline: true
-                                            textStyle.color: Color.create("#eeeeee")
-                                        }
-
-                                        Divider {}
-                                    }
-                                }
-                            ]
-                        }
-                    }
-                }
-
-                function setArticle(article, comments) {
-                    articleTitle.text = article.title
-                    articleMeta.text = article.writer + " / " + article.date + " / " + article.views + " / " + article.recommend
-                    articleBody.text = article.body.length > 0 ? article.body : "(Body was empty or could not be parsed.)"
-                    commentModel.clear()
-                    for (var i = 0; i < comments.length; ++i) {
-                        commentModel.append(comments[i])
-                    }
-                }
-            }
+        Timer {
+            id: pollTimer
+            interval: 150
+            repeat: true
+            running: nav.bootPhase === 1 || nav.bootPhase === 2 || nav.pendingCount > 0
+            onTriggered: nav.pollTick()
         },
 
         Connections {
             target: dcClient
 
-            onLoadingChanged: {
-                busy.running = loading
-            }
-
-            onStatusChanged: {
-                statusLabel.text = message
-            }
-
             onRecentGalleriesChanged: {
                 recentModel.clear()
-                for (var i = 0; i < galleries.length; ++i) {
+                for (var i = 0; i < galleries.length; i++) {
                     recentModel.append(galleries[i])
+                }
+                homePage.recentCount = galleries.length
+            }
+
+            onImageReady: {
+                if (nav.currentArticlePage !== null) {
+                    nav.currentArticlePage.setImage(key, path, width, height)
                 }
             }
 
-            onGallerySearchReady: {
-                var page = searchPageDefinition.createObject()
-                page.setResults(galleries)
-                nav.push(page)
+            onImageFailed: {
+                if (nav.currentArticlePage !== null) {
+                    nav.currentArticlePage.setImageFailed(key)
+                }
             }
+        },
 
-            onGalleryReady: {
-                var page = galleryPageDefinition.createObject()
-                page.setPosts(galleryId, "G", galleryName, posts)
-                currentGalleryPage = page
-                nav.push(page)
+        // ================= search page =================
+        ComponentDefinition {
+            id: searchPageDef
+            Page {
+                id: sPage
+                property string keyword: ""
+                property bool loading: true
+                property int expectSeq: -1
+                property string errorText: ""
+                property int resultCount: 0
+
+                function start(k) {
+                    keyword = k
+                    loading = true
+                    errorText = ""
+                    expectSeq = nav.requestSearch(k)
+                }
+
+                function onSearchResult(msg) {
+                    if (msg.req && msg.req.seq !== expectSeq) {
+                        return
+                    }
+                    loading = false
+                    searchModel.clear()
+                    var items = msg.items || []
+                    for (var i = 0; i < items.length; i++) {
+                        var item = items[i]
+                        var sub = item.id + " · " + nav.typeLabel(item.type)
+                        if (item.rank && item.rank !== "0") {
+                            sub += " · 순위 " + item.rank
+                        }
+                        searchModel.append({
+                            id: item.id,
+                            name: item.name,
+                            type: item.type,
+                            sub: sub
+                        })
+                    }
+                    resultCount = items.length
+                    if (items.length === 0) {
+                        errorText = "검색 결과가 없습니다"
+                    }
+                }
+
+                function onSearchError(message) {
+                    if (! loading) {
+                        return
+                    }
+                    loading = false
+                    errorText = message
+                }
+
+                Container {
+                    background: Color.create("#121216")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    layout: DockLayout {
+                    }
+
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Fill
+
+                        Container {
+                            background: Color.create("#3b4890")
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            leftPadding: 24
+                            rightPadding: 24
+                            topPadding: 16
+                            bottomPadding: 16
+
+                            Label {
+                                text: "갤러리 검색: " + sPage.keyword
+                                textStyle.color: Color.White
+                                textStyle.fontWeight: FontWeight.Bold
+                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                            }
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            leftPadding: 24
+                            rightPadding: 24
+
+                            Label {
+                                text: sPage.errorText
+                                visible: sPage.errorText.length > 0 && ! sPage.loading
+                                multiline: true
+                                topMargin: 20
+                                textStyle.color: Color.create("#8f8f98")
+                                textStyle.base: SystemDefaults.TextStyles.BodyText
+                            }
+                        }
+
+                        ListView {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layoutProperties: StackLayoutProperties {
+                                spaceQuota: 1
+                            }
+                            dataModel: ArrayDataModel {
+                                id: searchModel
+                            }
+                            function itemType(data, indexPath) {
+                                return "gallery"
+                            }
+                            listItemComponents: [
+                                ListItemComponent {
+                                    type: "gallery"
+                                    Container {
+                                        leftPadding: 24
+                                        rightPadding: 24
+                                        topPadding: 16
+                                        bottomPadding: 16
+
+                                        Label {
+                                            text: ListItemData.name
+                                            textStyle.color: Color.create("#f2f2f4")
+                                            textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                        }
+
+                                        Label {
+                                            text: ListItemData.sub
+                                            topMargin: 2
+                                            textStyle.color: Color.create("#6b6b74")
+                                            textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                        }
+
+                                        Container {
+                                            background: Color.create("#26262c")
+                                            horizontalAlignment: HorizontalAlignment.Fill
+                                            preferredHeight: 2
+                                            topMargin: 14
+                                        }
+                                    }
+                                }
+                            ]
+                            onTriggered: {
+                                var item = dataModel.data(indexPath)
+                                nav.openGallery(item.id, item.name, item.type)
+                            }
+                        }
+                    }
+
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Center
+                        verticalAlignment: VerticalAlignment.Center
+                        visible: sPage.loading
+
+                        ActivityIndicator {
+                            running: sPage.loading
+                            preferredWidth: 140
+                            preferredHeight: 140
+                            horizontalAlignment: HorizontalAlignment.Center
+                        }
+
+                        Label {
+                            text: "검색 중…"
+                            horizontalAlignment: HorizontalAlignment.Center
+                            textStyle.color: Color.create("#8f8f98")
+                        }
+                    }
+                }
             }
+        },
 
-            onArticleReady: {
-                var page = articlePageDefinition.createObject()
-                page.setArticle(article, comments)
-                nav.push(page)
+        // ================= gallery page =================
+        ComponentDefinition {
+            id: galleryPageDef
+            Page {
+                id: gPage
+                property string galleryId: ""
+                property string galleryType: "G"
+                property string galleryName: ""
+                property int pageNo: 1
+                property bool recommendMode: false
+                property bool loadingInitial: true
+                property bool loadingMore: false
+                property bool hasMore: true
+                property int postCount: 0
+                property int expectSeq: -1
+                property string errorText: ""
+
+                function start(id, type, name) {
+                    galleryId = id
+                    galleryType = type
+                    galleryName = name
+                    reload()
+                }
+
+                function reload() {
+                    gPostModel.clear()
+                    postCount = 0
+                    pageNo = 1
+                    hasMore = true
+                    loadingMore = false
+                    loadingInitial = true
+                    errorText = ""
+                    expectSeq = nav.requestList(galleryId, 1, recommendMode, false)
+                }
+
+                function requestNextPage() {
+                    if (loadingInitial || loadingMore || ! hasMore || postCount === 0) {
+                        return
+                    }
+                    loadingMore = true
+                    expectSeq = nav.requestList(galleryId, pageNo + 1, recommendMode, true)
+                }
+
+                function onListResult(msg) {
+                    if (msg.req && msg.req.seq !== expectSeq) {
+                        return
+                    }
+                    var posts = msg.posts || []
+                    var append = msg.req && msg.req.append === 1
+                    if (append) {
+                        loadingMore = false
+                        if (posts.length === 0) {
+                            hasMore = false
+                        } else {
+                            pageNo = msg.req.page
+                            appendRows(posts)
+                        }
+                    } else {
+                        loadingInitial = false
+                        appendRows(posts)
+                        if (posts.length === 0) {
+                            hasMore = false
+                            errorText = recommendMode
+                                    ? "개념글이 없습니다"
+                                    : "글이 없거나 갤러리 ID가 잘못되었습니다"
+                        }
+                    }
+                }
+
+                function onListError(msg) {
+                    if (loadingInitial) {
+                        loadingInitial = false
+                        errorText = msg.message || "불러오기 실패"
+                    }
+                    loadingMore = false
+                }
+
+                function appendRows(posts) {
+                    for (var i = 0; i < posts.length; i++) {
+                        var p = posts[i]
+                        var metaParts = []
+                        if (p.hasImage === 1) {
+                            metaParts.push("사진")
+                        }
+                        if (p.writer) {
+                            metaParts.push(p.writer)
+                        }
+                        if (p.date) {
+                            metaParts.push(p.date)
+                        }
+                        if (p.views) {
+                            metaParts.push("조회 " + p.views)
+                        }
+                        if (p.recommend && p.recommend !== "0") {
+                            metaParts.push("추천 " + p.recommend)
+                        }
+                        gPostModel.append({
+                            no: p.no,
+                            title: p.title,
+                            commentBadge: (p.comments && p.comments !== "0") ? p.comments : "",
+                            meta: metaParts.join(" · ")
+                        })
+                        postCount = postCount + 1
+                    }
+                }
+
+                actions: [
+                    ActionItem {
+                        title: "새로고침"
+                        ActionBar.placement: ActionBarPlacement.OnBar
+                        onTriggered: gPage.reload()
+                    },
+                    ActionItem {
+                        title: gPage.recommendMode ? "전체글" : "개념글"
+                        ActionBar.placement: ActionBarPlacement.OnBar
+                        onTriggered: {
+                            gPage.recommendMode = ! gPage.recommendMode
+                            gPage.reload()
+                        }
+                    },
+                    ActionItem {
+                        title: "브라우저에서 열기"
+                        onTriggered: dcClient.openInBrowser("https://m.dcinside.com/board/" + gPage.galleryId)
+                    }
+                ]
+
+                Container {
+                    background: Color.create("#121216")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    layout: DockLayout {
+                    }
+
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Fill
+
+                        Container {
+                            background: Color.create("#3b4890")
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            leftPadding: 24
+                            rightPadding: 24
+                            topPadding: 16
+                            bottomPadding: 16
+                            layout: StackLayout {
+                                orientation: LayoutOrientation.LeftToRight
+                            }
+
+                            Label {
+                                text: gPage.galleryName
+                                textStyle.color: Color.White
+                                textStyle.fontWeight: FontWeight.Bold
+                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                verticalAlignment: VerticalAlignment.Center
+                                layoutProperties: StackLayoutProperties {
+                                    spaceQuota: 1
+                                }
+                            }
+
+                            Label {
+                                text: (gPage.recommendMode ? "개념글 · " : "") + gPage.pageNo + "p"
+                                textStyle.color: Color.create("#c8cdea")
+                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                verticalAlignment: VerticalAlignment.Center
+                            }
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            leftPadding: 24
+                            rightPadding: 24
+
+                            Label {
+                                text: gPage.errorText
+                                visible: gPage.errorText.length > 0
+                                multiline: true
+                                topMargin: 20
+                                textStyle.color: Color.create("#8f8f98")
+                                textStyle.base: SystemDefaults.TextStyles.BodyText
+                            }
+                        }
+
+                        ListView {
+                            id: gPostList
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layoutProperties: StackLayoutProperties {
+                                spaceQuota: 1
+                            }
+                            dataModel: ArrayDataModel {
+                                id: gPostModel
+                            }
+                            function itemType(data, indexPath) {
+                                return "post"
+                            }
+                            listItemComponents: [
+                                ListItemComponent {
+                                    type: "post"
+                                    Container {
+                                        leftPadding: 24
+                                        rightPadding: 24
+                                        topPadding: 16
+                                        bottomPadding: 14
+
+                                        Container {
+                                            horizontalAlignment: HorizontalAlignment.Fill
+                                            layout: StackLayout {
+                                                orientation: LayoutOrientation.LeftToRight
+                                            }
+
+                                            Label {
+                                                text: ListItemData.title
+                                                multiline: true
+                                                textStyle.color: Color.create("#f2f2f4")
+                                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                                layoutProperties: StackLayoutProperties {
+                                                    spaceQuota: 1
+                                                }
+                                            }
+
+                                            Label {
+                                                text: ListItemData.commentBadge
+                                                visible: ListItemData.commentBadge.length > 0
+                                                leftMargin: 14
+                                                textStyle.color: Color.create("#ff6b4a")
+                                                textStyle.fontWeight: FontWeight.Bold
+                                                textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                            }
+                                        }
+
+                                        Label {
+                                            text: ListItemData.meta
+                                            topMargin: 2
+                                            textStyle.color: Color.create("#6b6b74")
+                                            textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                        }
+
+                                        Container {
+                                            background: Color.create("#26262c")
+                                            horizontalAlignment: HorizontalAlignment.Fill
+                                            preferredHeight: 2
+                                            topMargin: 14
+                                        }
+                                    }
+                                }
+                            ]
+                            attachedObjects: [
+                                ListScrollStateHandler {
+                                    onAtEndChanged: {
+                                        if (atEnd) {
+                                            gPage.requestNextPage()
+                                        }
+                                    }
+                                }
+                            ]
+                            onTriggered: {
+                                var item = dataModel.data(indexPath)
+                                nav.openArticle(gPage.galleryId, gPage.galleryName, item.no, item.title)
+                            }
+                        }
+
+                        Label {
+                            text: gPage.loadingMore ? (gPage.pageNo + 1) + "페이지 불러오는 중…"
+                                                    : (gPage.hasMore ? "" : "마지막 페이지입니다")
+                            visible: gPage.loadingMore || ! gPage.hasMore
+                            horizontalAlignment: HorizontalAlignment.Center
+                            topMargin: 6
+                            bottomMargin: 8
+                            textStyle.color: Color.create("#6b6b74")
+                            textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                        }
+                    }
+
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Center
+                        verticalAlignment: VerticalAlignment.Center
+                        visible: gPage.loadingInitial
+
+                        ActivityIndicator {
+                            running: gPage.loadingInitial
+                            preferredWidth: 140
+                            preferredHeight: 140
+                            horizontalAlignment: HorizontalAlignment.Center
+                        }
+
+                        Label {
+                            text: "글 목록 불러오는 중…"
+                            horizontalAlignment: HorizontalAlignment.Center
+                            textStyle.color: Color.create("#8f8f98")
+                        }
+                    }
+                }
+            }
+        },
+
+        // ================= article page =================
+        ComponentDefinition {
+            id: articlePageDef
+            Page {
+                id: aPage
+                property string galleryId: ""
+                property string galleryName: ""
+                property string postNo: ""
+                property bool loading: true
+                property int expectSeq: -1
+                property string errorText: ""
+
+                function start(id, name, no, title) {
+                    galleryId = id
+                    galleryName = name
+                    postNo = no
+                    aTitle.text = title || ""
+                    reload()
+                }
+
+                function reload() {
+                    loading = true
+                    errorText = ""
+                    aBodyBox.removeAll()
+                    aCommentBox.removeAll()
+                    aMeta.text = ""
+                    aStats.text = ""
+                    aCommentHeader.text = "댓글"
+                    expectSeq = nav.requestArticle(galleryId, postNo)
+                }
+
+                function onArticleResult(msg) {
+                    if (msg.req && msg.req.seq !== expectSeq) {
+                        return
+                    }
+                    loading = false
+                    var article = msg.article || {}
+                    if (article.title && article.title.length > 0) {
+                        aTitle.text = article.title
+                    } else if (aTitle.text.length === 0) {
+                        aTitle.text = "(제목 없음)"
+                    }
+                    var metaParts = []
+                    if (article.writer) {
+                        metaParts.push(article.writer)
+                    }
+                    if (article.date) {
+                        metaParts.push(article.date)
+                    }
+                    aMeta.text = metaParts.join(" · ")
+                    var statParts = []
+                    if (article.views) {
+                        statParts.push("조회 " + article.views)
+                    }
+                    if (article.recommend) {
+                        statParts.push("추천 " + article.recommend)
+                    }
+                    aStats.text = statParts.join(" · ")
+
+                    var segments = article.segments || []
+                    for (var i = 0; i < segments.length; i++) {
+                        var seg = segments[i]
+                        if (seg.kind === "text") {
+                            var lab = aTextSegDef.createObject()
+                            lab.text = seg.value
+                            aBodyBox.add(lab)
+                        } else if (seg.kind === "image") {
+                            var box = aImageSegDef.createObject()
+                            box.imgKey = seg.key
+                            aBodyBox.add(box)
+                        }
+                    }
+                    if (segments.length === 0) {
+                        var empty = aTextSegDef.createObject()
+                        empty.text = "(본문이 비어 있습니다)"
+                        aBodyBox.add(empty)
+                    }
+
+                    var comments = msg.comments || []
+                    var shown = Math.min(comments.length, 80)
+                    aCommentHeader.text = "댓글 " + (msg.totalComments && msg.totalComments !== "0"
+                            ? msg.totalComments : comments.length)
+                    for (i = 0; i < shown; i++) {
+                        var c = aCommentDef.createObject()
+                        c.setData(comments[i])
+                        aCommentBox.add(c)
+                    }
+                    if (comments.length === 0) {
+                        var noc = aTextSegDef.createObject()
+                        noc.text = "댓글이 없습니다"
+                        aCommentBox.add(noc)
+                    } else if (comments.length > shown) {
+                        var more = aTextSegDef.createObject()
+                        more.text = "…댓글이 더 있습니다 (브라우저에서 확인)"
+                        aCommentBox.add(more)
+                    }
+
+                    var images = msg.images || []
+                    var referer = "https://m.dcinside.com/board/" + galleryId + "/" + postNo
+                    for (i = 0; i < images.length; i++) {
+                        dcClient.fetchImage(images[i].key, images[i].url, referer)
+                    }
+                }
+
+                function onArticleError(message) {
+                    if (! loading) {
+                        return
+                    }
+                    loading = false
+                    errorText = message || "글을 불러오지 못했습니다"
+                }
+
+                function setImage(key, path, width, height) {
+                    for (var i = 0; i < aBodyBox.count(); i++) {
+                        var child = aBodyBox.at(i)
+                        if (child.objectName === "imgseg" && child.imgKey === key) {
+                            child.showImage(path, width, height)
+                            return
+                        }
+                    }
+                }
+
+                function setImageFailed(key) {
+                    for (var i = 0; i < aBodyBox.count(); i++) {
+                        var child = aBodyBox.at(i)
+                        if (child.objectName === "imgseg" && child.imgKey === key) {
+                            child.showFailed()
+                            return
+                        }
+                    }
+                }
+
+                actions: [
+                    ActionItem {
+                        title: "새로고침"
+                        ActionBar.placement: ActionBarPlacement.OnBar
+                        onTriggered: aPage.reload()
+                    },
+                    ActionItem {
+                        title: "브라우저에서 열기"
+                        ActionBar.placement: ActionBarPlacement.OnBar
+                        onTriggered: dcClient.openInBrowser(
+                                "https://m.dcinside.com/board/" + aPage.galleryId + "/" + aPage.postNo)
+                    }
+                ]
+
+                attachedObjects: [
+                    ComponentDefinition {
+                        id: aTextSegDef
+                        Label {
+                            multiline: true
+                            topMargin: 10
+                            textStyle.color: Color.create("#e8e8ec")
+                            textStyle.base: SystemDefaults.TextStyles.BodyText
+                        }
+                    },
+                    ComponentDefinition {
+                        id: aImageSegDef
+                        Container {
+                            id: imgSegRoot
+                            objectName: "imgseg"
+                            property string imgKey: ""
+                            property string loadState: "loading"
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            topMargin: 14
+                            bottomMargin: 6
+
+                            Label {
+                                text: imgSegRoot.loadState === "loading" ? "이미지 불러오는 중…" : "[이미지를 불러오지 못했습니다]"
+                                visible: imgSegRoot.loadState !== "done"
+                                textStyle.color: Color.create("#6b6b74")
+                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                            }
+
+                            ImageView {
+                                id: segImage
+                                visible: false
+                                scalingMethod: ScalingMethod.AspectFit
+                                horizontalAlignment: HorizontalAlignment.Fill
+                            }
+
+                            function showImage(path, w, h) {
+                                var displayWidth = 672
+                                var displayHeight = 500
+                                if (w > 0 && h > 0) {
+                                    displayHeight = Math.round(displayWidth * h / w)
+                                    if (displayHeight > 1400) {
+                                        displayHeight = 1400
+                                    }
+                                    if (displayHeight < 40) {
+                                        displayHeight = 40
+                                    }
+                                }
+                                segImage.preferredWidth = displayWidth
+                                segImage.preferredHeight = displayHeight
+                                segImage.imageSource = "file://" + path
+                                segImage.visible = true
+                                loadState = "done"
+                            }
+
+                            function showFailed() {
+                                loadState = "failed"
+                            }
+                        }
+                    },
+                    ComponentDefinition {
+                        id: aCommentDef
+                        Container {
+                            id: cItem
+                            property int depth: 0
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            leftPadding: depth > 0 ? 40 : 0
+                            topPadding: 12
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                layout: StackLayout {
+                                    orientation: LayoutOrientation.LeftToRight
+                                }
+
+                                Label {
+                                    id: cNick
+                                    textStyle.color: Color.create("#aab4e8")
+                                    textStyle.fontWeight: FontWeight.Bold
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                    layoutProperties: StackLayoutProperties {
+                                        spaceQuota: 1
+                                    }
+                                }
+
+                                Label {
+                                    id: cDate
+                                    textStyle.color: Color.create("#55555e")
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                }
+                            }
+
+                            Label {
+                                id: cMemo
+                                multiline: true
+                                topMargin: 2
+                                textStyle.color: Color.create("#dcdce2")
+                                textStyle.base: SystemDefaults.TextStyles.BodyText
+                            }
+
+                            Container {
+                                background: Color.create("#1e1e24")
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                preferredHeight: 2
+                                topMargin: 12
+                            }
+
+                            function setData(d) {
+                                depth = d.depth === 1 ? 1 : 0
+                                cNick.text = (depth === 1 ? "↳ " : "") + (d.name || "익명")
+                                cDate.text = d.date || ""
+                                cMemo.text = d.memo || ""
+                            }
+                        }
+                    }
+                ]
+
+                Container {
+                    background: Color.create("#121216")
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    layout: DockLayout {
+                    }
+
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Fill
+
+                        Container {
+                            background: Color.create("#3b4890")
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            leftPadding: 24
+                            rightPadding: 24
+                            topPadding: 14
+                            bottomPadding: 14
+
+                            Label {
+                                text: aPage.galleryName
+                                textStyle.color: Color.create("#c8cdea")
+                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                            }
+                        }
+
+                        ScrollView {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            layoutProperties: StackLayoutProperties {
+                                spaceQuota: 1
+                            }
+                            scrollViewProperties.scrollMode: ScrollMode.Vertical
+
+                            Container {
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                leftPadding: 24
+                                rightPadding: 24
+                                topPadding: 20
+                                bottomPadding: 40
+
+                                Label {
+                                    id: aTitle
+                                    multiline: true
+                                    textStyle.color: Color.create("#f2f2f4")
+                                    textStyle.fontWeight: FontWeight.Bold
+                                    textStyle.base: SystemDefaults.TextStyles.TitleText
+                                }
+
+                                Label {
+                                    id: aMeta
+                                    visible: text.length > 0
+                                    topMargin: 8
+                                    textStyle.color: Color.create("#8f8f98")
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                }
+
+                                Label {
+                                    id: aStats
+                                    visible: text.length > 0
+                                    topMargin: 2
+                                    textStyle.color: Color.create("#6b6b74")
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                }
+
+                                Label {
+                                    text: aPage.errorText
+                                    visible: aPage.errorText.length > 0
+                                    multiline: true
+                                    topMargin: 20
+                                    textStyle.color: Color.create("#ffb43a")
+                                    textStyle.base: SystemDefaults.TextStyles.BodyText
+                                }
+
+                                Container {
+                                    background: Color.create("#26262c")
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    preferredHeight: 2
+                                    topMargin: 16
+                                }
+
+                                Container {
+                                    id: aBodyBox
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    topMargin: 6
+                                }
+
+                                Container {
+                                    background: Color.create("#26262c")
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    preferredHeight: 2
+                                    topMargin: 24
+                                }
+
+                                Label {
+                                    id: aCommentHeader
+                                    text: "댓글"
+                                    topMargin: 16
+                                    textStyle.color: Color.create("#ffb43a")
+                                    textStyle.fontWeight: FontWeight.Bold
+                                    textStyle.base: SystemDefaults.TextStyles.PrimaryText
+                                }
+
+                                Container {
+                                    id: aCommentBox
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    topMargin: 4
+                                }
+                            }
+                        }
+                    }
+
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Center
+                        verticalAlignment: VerticalAlignment.Center
+                        visible: aPage.loading
+
+                        ActivityIndicator {
+                            running: aPage.loading
+                            preferredWidth: 140
+                            preferredHeight: 140
+                            horizontalAlignment: HorizontalAlignment.Center
+                        }
+
+                        Label {
+                            text: "글 불러오는 중…"
+                            horizontalAlignment: HorizontalAlignment.Center
+                            textStyle.color: Color.create("#8f8f98")
+                        }
+                    }
+                }
             }
         }
     ]

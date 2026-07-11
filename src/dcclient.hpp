@@ -9,6 +9,12 @@
 #include <QSslError>
 #include <QUrl>
 
+namespace bb {
+namespace system {
+class InvokeManager;
+}
+}
+
 class DcClient : public QObject
 {
     Q_OBJECT
@@ -22,6 +28,9 @@ public:
     Q_INVOKABLE void refreshCurrentGallery();
     Q_INVOKABLE QVariantList recentGalleries() const;
     Q_INVOKABLE void rememberGallery(const QString &id, const QString &type, const QString &name);
+    Q_INVOKABLE void fetchImage(const QString &key, const QString &url, const QString &referer);
+    Q_INVOKABLE void clearImageCache();
+    Q_INVOKABLE void openInBrowser(const QString &url);
 
 signals:
     void loadingChanged(bool loading);
@@ -30,6 +39,8 @@ signals:
     void galleryReady(const QString &galleryId, const QString &galleryName, const QVariantList &posts);
     void articleReady(const QVariantMap &article, const QVariantList &comments);
     void recentGalleriesChanged(const QVariantList &galleries);
+    void imageReady(const QString &key, const QString &path, int width, int height);
+    void imageFailed(const QString &key, const QString &error);
 
 private slots:
     void onReplyFinished();
@@ -40,7 +51,8 @@ private:
         SearchRequest,
         GalleryRequest,
         ArticleRequest,
-        CommentRequest
+        CommentRequest,
+        ImageRequest
     };
 
     QNetworkReply *get(const QUrl &url, RequestKind kind);
@@ -64,8 +76,14 @@ private:
     void setLoading(bool loading);
     void addRecentGallery(const QString &id, const QString &type, const QString &name);
 
+    void startImageRequest(const QString &key, const QUrl &url, const QString &referer, int redirectHops);
+    void handleImage(QNetworkReply *reply, const QByteArray &bytes);
+    QString imageCacheDir() const;
+
     QNetworkAccessManager m_network;
     bool m_loading;
+    int m_imageSerial;
+    bb::system::InvokeManager *m_invokeManager;
     QString m_currentGalleryId;
     QString m_currentGalleryType;
     QString m_currentGalleryName;

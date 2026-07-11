@@ -1,8 +1,13 @@
 #include "dcclient.hpp"
 
 #include <bb/data/JsonDataAccess>
+#include <bb/system/InvokeManager>
+#include <bb/system/InvokeRequest>
 
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QImageReader>
 #include <QNetworkCookieJar>
 #include <QNetworkRequest>
 #include <QRegExp>
@@ -21,9 +26,121 @@ static const char *kUserAgent =
 
 DcClient::DcClient(QObject *parent) :
         QObject(parent),
-        m_loading(false)
+        m_loading(false),
+        m_imageSerial(0),
+        m_invokeManager(0)
 {
     m_network.setCookieJar(new QNetworkCookieJar(this));
+}
+
+void DcClient::fetchImage(const QString &key, const QString &url, const QString &referer)
+{
+    if (key.isEmpty() || url.isEmpty()) {
+        return;
+    }
+    startImageRequest(key, QUrl::fromEncoded(url.toUtf8()), referer, 0);
+}
+
+void DcClient::startImageRequest(const QString &key, const QUrl &url, const QString &referer, int redirectHops)
+{
+    QNetworkRequest request(url);
+    request.setRawHeader("User-Agent", kUserAgent);
+    request.setRawHeader("Accept", "image/*,*/*");
+    request.setRawHeader("Accept-Language", "ko-KR,ko;q=0.9,en;q=0.6");
+    if (!referer.isEmpty()) {
+        request.setRawHeader("Referer", referer.toUtf8());
+    }
+    applySslConfiguration(&request);
+
+    QNetworkReply *reply = m_network.get(request);
+    reply->setProperty("kind", ImageRequest);
+    reply->setProperty("imageKey", key);
+    reply->setProperty("imageReferer", referer);
+    reply->setProperty("redirectHops", redirectHops);
+    connect(reply, SIGNAL(finished()), this, SLOT(onReplyFinished()));
+    connect(reply, SIGNAL(sslErrors(QList<QSslError>)), this, SLOT(onSslErrors(QList<QSslError>)));
+}
+
+void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
+{
+    const QString key = reply->property("imageKey").toString();
+
+    const QVariant redirect = reply->attribute(QNetworkRequest::RedirectionTargetAttribute);
+    if (redirect.isValid()) {
+        const int hops = reply->property("redirectHops").toInt();
+        if (hops < 3) {
+            startImageRequest(key, reply->url().resolved(redirect.toUrl()),
+                              reply->property("imageReferer").toString(), hops + 1);
+        } else {
+            emit imageFailed(key, "too many redirects");
+        }
+        return;
+    }
+
+    if (reply->error() != QNetworkReply::NoError) {
+        emit imageFailed(key, reply->errorString());
+        return;
+    }
+
+    if (bytes.isEmpty() || bytes.size() > 12 * 1024 * 1024) {
+        emit imageFailed(key, "empty or oversized image");
+        return;
+    }
+
+    QDir dir(imageCacheDir());
+    if (!dir.exists() && !QDir().mkpath(dir.absolutePath())) {
+        emit imageFailed(key, "cannot create cache dir");
+        return;
+    }
+
+    QString safeKey = key;
+    safeKey.replace(QRegExp("[^A-Za-z0-9_]"), "_");
+    const QString path = dir.absoluteFilePath(
+            QString("%1_%2.img").arg(safeKey).arg(++m_imageSerial));
+
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        emit imageFailed(key, "cannot write cache file");
+        return;
+    }
+    file.write(bytes);
+    file.close();
+
+    QImageReader imageReader(path);
+    const QSize size = imageReader.size();
+    emit imageReady(key, path, size.width(), size.height());
+}
+
+QString DcClient::imageCacheDir() const
+{
+    return QDir::currentPath() + "/data/imgcache";
+}
+
+void DcClient::clearImageCache()
+{
+    QDir dir(imageCacheDir());
+    if (!dir.exists()) {
+        return;
+    }
+    const QStringList entries = dir.entryList(QDir::Files);
+    for (int i = 0; i < entries.size(); ++i) {
+        dir.remove(entries.at(i));
+    }
+}
+
+void DcClient::openInBrowser(const QString &url)
+{
+    if (url.isEmpty()) {
+        return;
+    }
+    if (!m_invokeManager) {
+        m_invokeManager = new bb::system::InvokeManager(this);
+    }
+    bb::system::InvokeRequest request;
+    request.setTarget("sys.browser");
+    request.setAction("bb.action.OPEN");
+    request.setUri(QUrl::fromEncoded(url.toUtf8()));
+    m_invokeManager->invoke(request);
 }
 
 void DcClient::searchGalleries(const QString &keyword)
@@ -161,6 +278,12 @@ void DcClient::onReplyFinished()
     const RequestKind kind = static_cast<RequestKind>(reply->property("kind").toInt());
     const QByteArray bytes = reply->readAll();
 
+    if (kind == ImageRequest) {
+        handleImage(reply, bytes);
+        reply->deleteLater();
+        return;
+    }
+
     if (reply->error() != QNetworkReply::NoError) {
         const QString sslErrorText = reply->property("sslErrorText").toString();
         emit statusChanged(sslErrorText.isEmpty()
@@ -188,6 +311,14 @@ void DcClient::onReplyFinished()
 void DcClient::onSslErrors(const QList<QSslError> &errors)
 {
     QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
+
+    // Image CDNs may chain to roots missing from the 2016-era device store;
+    // images are non-sensitive, so let those handshakes proceed.
+    if (reply && static_cast<RequestKind>(reply->property("kind").toInt()) == ImageRequest) {
+        reply->ignoreSslErrors();
+        return;
+    }
+
     QStringList messages;
     for (int i = 0; i < errors.size(); ++i) {
         messages << errors.at(i).errorString();

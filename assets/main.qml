@@ -1120,13 +1120,6 @@ NavigationPane {
                     wView.url = url
                 }
 
-                actions: [
-                    ActionItem {
-                        title: "브라우저에서 열기"
-                        onTriggered: dcClient.openInBrowser("" + wView.url)
-                    }
-                ]
-
                 Container {
                     background: Color.create("#121216")
                     horizontalAlignment: HorizontalAlignment.Fill
@@ -1485,6 +1478,8 @@ NavigationPane {
                 actions: [
                     ActionItem {
                         title: gPage.recommendMode ? "전체글" : "개념글"
+                        imageSource: gPage.recommendMode
+                                ? "asset:///icons/ic_list.png" : "asset:///icons/ic_star.png"
                         ActionBar.placement: ActionBarPlacement.OnBar
                         onTriggered: {
                             gPage.recommendMode = ! gPage.recommendMode
@@ -1493,13 +1488,10 @@ NavigationPane {
                     },
                     ActionItem {
                         title: "글쓰기"
+                        imageSource: "asset:///icons/ic_write.png"
                         ActionBar.placement: ActionBarPlacement.OnBar
                         onTriggered: nav.openWebPage("https://m.dcinside.com/write/" + gPage.galleryId,
                                 gPage.galleryName + " · 글쓰기", "gallery")
-                    },
-                    ActionItem {
-                        title: "브라우저에서 열기"
-                        onTriggered: dcClient.openInBrowser("https://m.dcinside.com/board/" + gPage.galleryId)
                     }
                 ]
 
@@ -2057,18 +2049,15 @@ NavigationPane {
                 actions: [
                     ActionItem {
                         title: "댓글쓰기"
+                        imageSource: "asset:///icons/ic_comment.png"
                         ActionBar.placement: ActionBarPlacement.OnBar
                         onTriggered: aPage.openComposer()
                     },
                     ActionItem {
                         title: "사진 전체저장"
+                        imageSource: "asset:///icons/ic_save_all.png"
                         ActionBar.placement: ActionBarPlacement.OnBar
                         onTriggered: aPage.saveAllImages()
-                    },
-                    ActionItem {
-                        title: "브라우저에서 열기"
-                        onTriggered: dcClient.openInBrowser(
-                                "https://m.dcinside.com/board/" + aPage.galleryId + "/" + aPage.postNo)
                     }
                 ]
 

@@ -470,84 +470,90 @@ function __dcAgentMain() {
             }
             if (tk.hideRobot) { f.GEY3JWF = tk.hideRobot; }
 
-            var body = "";
-            for (var key in f) {
-                if (f.hasOwnProperty(key)) {
-                    body += (body ? "&" : "") + enc(key) + "=" + enc(f[key]);
-                }
-            }
-
-            // 폼 제출은 전체 페이지 submit이라 XHR로 재현하면 크로스오리진
-            // action이나 크로스오리진 리다이렉트에서 status 0이 난다. 직접
-            // XHR을 열어 어떤 action이 왜 실패했는지 그대로 보고한다.
+            // action이 mupload.dcinside.com(크로스오리진)이라 XHR로는 못 쏜다.
+            // 실사이트처럼 진짜 <form>을 숨긴 iframe에 navigation 제출한다
+            // (navigation은 CORS 무관). 응답은 못 읽으므로 목록으로 확인.
             var action = form.action || ("/write/" + enc(req.id));
-            var sx = new XMLHttpRequest();
-            var sdone = false;
-            function finishSubmit(res, status, finalUrl) {
-                var out = null;
-                try { out = JSON.parse(res); } catch (e) { out = null; }
-                var wcR = parseWriteCaptcha(html);
-                if (out) {
-                    if (out.result == 1 || out.result === true) {
-                        send({ type: "writeResult", req: req, ok: true, url: out.url || "" });
-                    } else if (/캡차|코드|captcha|code/i.test(out.cause || "") && wcR) {
-                        send({ type: "writeResult", req: req, ok: false, captcha: true,
-                               captchaUrl: wcR.url, ranCode: wcR.ran });
-                    } else {
-                        send({ type: "writeResult", req: req, ok: false,
-                               message: (out.cause || out.msg || "등록 실패")
-                                       + " [" + (res || "").substring(0, 100) + "]" });
-                    }
-                    return;
-                }
-                var loc = "";
-                var lm = /\/board\/[^\/"']+\/([0-9]+)/.exec((finalUrl || "") + " " + (res || ""));
-                if (lm) { loc = lm[0]; }
-                if (loc || /gallview-tit-box|gall_content|comment_box/.test(res || "")) {
-                    send({ type: "writeResult", req: req, ok: true, url: loc });
-                } else {
-                    send({ type: "writeResult", req: req, ok: false,
-                           message: "등록 결과 불명 (HTTP " + status + ", action=" + action
-                                   + ") [" + (res || "").substring(0, 120) + "]" });
+            submitViaForm(req, action, f);
+        });
+    }
+
+    function submitViaForm(req, action, fields) {
+        var host = document.body || document.documentElement;
+        var ifr = document.getElementById("dc_write_iframe");
+        if (!ifr) {
+            ifr = document.createElement("iframe");
+            ifr.id = "dc_write_iframe";
+            ifr.name = "dc_write_iframe";
+            ifr.style.display = "none";
+            host.appendChild(ifr);
+        }
+        var form = document.createElement("form");
+        form.method = "POST";
+        form.action = action;
+        form.target = "dc_write_iframe";
+        try { form.acceptCharset = "UTF-8"; } catch (ce) {}
+        form.style.display = "none";
+        for (var key in fields) {
+            if (fields.hasOwnProperty(key)) {
+                var inp = document.createElement("input");
+                inp.type = "hidden";
+                inp.name = key;
+                inp.value = fields[key] == null ? "" : ("" + fields[key]);
+                form.appendChild(inp);
+            }
+        }
+        host.appendChild(form);
+
+        send({ type: "writeProgress", req: req, message: "등록 전송 중…" });
+        var settled = false;
+        function done() {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            // 제출 완료 후 목록에서 내 글 확인 (약간 지연 후)
+            window.setTimeout(function () { verifyWrite(req, 0); }, 1200);
+        }
+        // 크로스오리진 iframe이라 내용은 못 읽지만 load 이벤트는 뜬다.
+        ifr.onload = function () { done(); };
+        try {
+            form.submit();
+        } catch (e) {
+            send({ type: "writeResult", req: req, ok: false,
+                   message: "폼 제출 실패: " + e + " (action=" + action + ")" });
+            return;
+        }
+        // load가 안 오는 경우 대비 폴백
+        window.setTimeout(done, 9000);
+    }
+
+    // 목록을 받아 방금 쓴 제목이 상단에 있으면 성공으로 판정한다.
+    function verifyWrite(req, attempt) {
+        send({ type: "writeProgress", req: req, message: "등록 확인 중…" });
+        httpGet("/board/" + enc(req.id), req, function (html) {
+            var posts = parseList(html);
+            var key = (req.subject || "").replace(/\s+/g, " ")
+                    .replace(/^\s+|\s+$/g, "").substring(0, 18);
+            var found = null;
+            var lim = Math.min(posts.length, 8);
+            for (var i = 0; i < lim; i++) {
+                var ti = (posts[i].title || "").replace(/\s+/g, " ");
+                if (key.length > 0 && ti.indexOf(key) >= 0) {
+                    found = posts[i];
+                    break;
                 }
             }
-            try {
-                sx.open("POST", action, true);
-                sx.setRequestHeader("Content-Type",
-                        "application/x-www-form-urlencoded; charset=UTF-8");
-                sx.setRequestHeader("X-Requested-With", "XMLHttpRequest");
-                if (tk.csrf) {
-                    try { sx.setRequestHeader("X-CSRF-TOKEN", tk.csrf); } catch (he) {}
-                }
-                sx.onreadystatechange = function () {
-                    if (sx.readyState !== 4 || sdone) {
-                        return;
-                    }
-                    sdone = true;
-                    if (sx.status === 0) {
-                        send({ type: "writeResult", req: req, ok: false,
-                               message: "제출 실패 HTTP 0 — action=" + action
-                                       + " (크로스오리진/리다이렉트 차단 추정)" });
-                        return;
-                    }
-                    finishSubmit(sx.responseText || "", sx.status, sx.responseURL || "");
-                };
-                sx.send(body);
-            } catch (e) {
-                if (!sdone) {
-                    sdone = true;
-                    send({ type: "writeResult", req: req, ok: false,
-                           message: "제출 요청 실패: " + e + " (action=" + action + ")" });
-                }
+            if (found) {
+                send({ type: "writeResult", req: req, ok: true,
+                       url: "/board/" + req.id + "/" + found.no });
+            } else if (attempt < 2) {
+                window.setTimeout(function () { verifyWrite(req, attempt + 1); }, 1500);
+            } else {
+                send({ type: "writeResult", req: req, ok: false,
+                       message: "제출은 보냈지만 목록에서 확인하지 못했습니다 — "
+                               + "잠시 후 목록을 새로고침해 확인하세요 (코드/차단 가능성)" });
             }
-            window.setTimeout(function () {
-                if (!sdone) {
-                    sdone = true;
-                    try { sx.abort(); } catch (e2) {}
-                    send({ type: "writeResult", req: req, ok: false,
-                           message: "제출 시간 초과 (action=" + action + ")" });
-                }
-            }, 30000);
         });
     }
 

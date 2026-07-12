@@ -565,8 +565,7 @@ function __dcAgentMain() {
             settled = true;
             var m = /\/board\/[^\/?#"']+\/([0-9]+)/.exec(url);
             if (m) {
-                send({ type: "writeResult", req: req, ok: true,
-                       url: "/board/" + req.id + "/" + m[1] });
+                writeSuccess(req, m[1]);
             } else if (readable) {
                 // same-origin인데 글이 아님 = 서버가 에러/알림 페이지를 준 것
                 send({ type: "writeResult", req: req, ok: false,
@@ -593,6 +592,33 @@ function __dcAgentMain() {
         }, 12000);
     }
 
+    // 등록 성공. 이미지 글이면 실제 글을 받아 이미지가 변환됐는지 진단한다.
+    function writeSuccess(req, no) {
+        var url = "/board/" + req.id + "/" + no;
+        if (!req.images || req.images.length === 0) {
+            send({ type: "writeResult", req: req, ok: true, url: url });
+            return;
+        }
+        httpGet(url, req, function (html) {
+            var conv = /viewimage\.php\?/.test(html) || /data-fileno/.test(html);
+            if (conv) {
+                send({ type: "writeResult", req: req, ok: true, url: url });
+                return;
+            }
+            // 이미지가 변환 안 됨 — 저장된 마크업을 그대로 올려 원인 파악.
+            var esc = /&lt;img/i.test(html);
+            var rawM = /viewimageM\.php/i.test(html);
+            var m = /(&lt;img[\s\S]{0,120})/i.exec(html)
+                    || /(<img[^>]{0,160}>)/i.exec(html)
+                    || /thum-txtin[\s\S]{0,200}/i.exec(html);
+            var snip = m ? m[0].replace(/\s+/g, " ").substring(0, 200) : "(img 못찾음)";
+            send({ type: "writeResult", req: req, ok: false,
+                   url: url,
+                   message: "글은 올라갔으나 이미지 미변환 esc=" + esc + " rawM=" + rawM
+                           + " [" + snip + "]" });
+        });
+    }
+
     // 목록을 받아 방금 쓴 제목이 상단에 있으면 성공으로 판정한다.
     function verifyWrite(req, attempt, diag) {
         send({ type: "writeProgress", req: req, message: "등록 확인 중…" });
@@ -610,8 +636,7 @@ function __dcAgentMain() {
                 }
             }
             if (found) {
-                send({ type: "writeResult", req: req, ok: true,
-                       url: "/board/" + req.id + "/" + found.no });
+                writeSuccess(req, found.no);
             } else if (attempt < 2) {
                 window.setTimeout(function () { verifyWrite(req, attempt + 1, diag); }, 1500);
             } else {

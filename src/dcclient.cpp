@@ -345,6 +345,18 @@ void DcClient::saveCommentNick(const QString &nick)
     settings.setValue("comment/nick", nick);
 }
 
+QString DcClient::lastCommentPw() const
+{
+    QSettings settings;
+    return settings.value("comment/pw").toString();
+}
+
+void DcClient::saveCommentPw(const QString &pw)
+{
+    QSettings settings;
+    settings.setValue("comment/pw", pw);
+}
+
 void DcClient::openInBrowser(const QString &url)
 {
     if (url.isEmpty()) {

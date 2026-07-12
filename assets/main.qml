@@ -1755,6 +1755,7 @@ NavigationPane {
                 property int composerExpect: -1
                 property bool captchaVisible: false
                 property string captchaRan: ""
+                property string captchaUrl: ""
                 property string lastNick: ""
                 property string lastPw: ""
                 property bool delBusy: false
@@ -1977,6 +1978,7 @@ NavigationPane {
                     composerBusy = true
                     composerStatus.text = "등록 중…"
                     dcClient.saveCommentNick(nick)
+                    dcClient.saveCommentPw(pw)
                     lastNick = nick
                     lastPw = pw
                     composerExpect = nav.requestComment({
@@ -2000,12 +2002,27 @@ NavigationPane {
                     if (msg.captcha) {
                         captchaVisible = true
                         captchaRan = msg.ranCode
-                        captchaImage.html = "<html><body style=\"margin:0;background:#fff\">"
-                                + "<img src=\"" + msg.captchaUrl + "\" style=\"height:60px\"/></body></html>"
+                        captchaUrl = msg.captchaUrl
+                        showCaptchaImage(captchaUrl)
                         composerStatus.text = "코드를 입력해 주세요"
                         return
                     }
                     composerStatus.text = msg.message || "댓글 등록 실패"
+                }
+
+                function showCaptchaImage(url) {
+                    captchaImage.html = "<html><body style=\"margin:0;background:#fff\">"
+                            + "<img src=\"" + url + "\" style=\"height:60px\"/></body></html>"
+                }
+
+                // dcinside 새로고침과 동일: 같은 캡차 URL을 &v= 캐시버스터만 바꿔
+                // 다시 로드하면 서버가 세션 기준으로 새 코드를 그려준다.
+                function reloadCaptcha() {
+                    if (captchaUrl.length === 0) {
+                        return
+                    }
+                    composerCaptcha.text = ""
+                    showCaptchaImage(captchaUrl + "&v=" + (new Date()).getTime())
                 }
 
                 function onCommentError(message) {
@@ -2351,12 +2368,14 @@ NavigationPane {
                         function reset() {
                             aPage.captchaVisible = false
                             aPage.captchaRan = ""
+                            aPage.captchaUrl = ""
                             composerMemo.text = ""
                             composerCaptcha.text = ""
                             composerStatus.text = ""
                             composerNick.text = aPage.lastNick.length > 0
                                     ? aPage.lastNick : dcClient.lastCommentNick()
-                            composerPw.text = aPage.lastPw
+                            composerPw.text = aPage.lastPw.length > 0
+                                    ? aPage.lastPw : dcClient.lastCommentPw()
                             aPage.composerBusy = false
                         }
 
@@ -2434,10 +2453,20 @@ NavigationPane {
                                         verticalAlignment: VerticalAlignment.Center
                                     }
 
+                                    ImageButton {
+                                        defaultImageSource: "asset:///icons/ic_refresh.png"
+                                        pressedImageSource: "asset:///icons/ic_refresh.png"
+                                        preferredWidth: 64
+                                        preferredHeight: 64
+                                        leftMargin: 6
+                                        verticalAlignment: VerticalAlignment.Center
+                                        onClicked: aPage.reloadCaptcha()
+                                    }
+
                                     TextField {
                                         id: composerCaptcha
                                         hintText: "코드 입력"
-                                        leftMargin: 12
+                                        leftMargin: 8
                                         verticalAlignment: VerticalAlignment.Center
                                         layoutProperties: StackLayoutProperties {
                                             spaceQuota: 1

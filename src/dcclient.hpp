@@ -35,6 +35,8 @@ public:
     Q_INVOKABLE void openInBrowser(const QString &url);
     Q_INVOKABLE QString lastCommentNick() const;
     Q_INVOKABLE void saveCommentNick(const QString &nick);
+    Q_INVOKABLE QString lastCommentPw() const;
+    Q_INVOKABLE void saveCommentPw(const QString &pw);
 
 signals:
     void loadingChanged(bool loading);

@@ -240,6 +240,15 @@ NavigationPane {
     }
 
     function dispatch(msg) {
+        // 진행 상황 메시지는 요청이 아직 끝난 게 아니므로 pendingCount를 깎지
+        // 않는다 (깎으면 폴링이 멈춰 최종 결과를 못 받는다). liveness 갱신만.
+        if (msg.type === "writeProgress") {
+            lastReqAt = (new Date()).getTime()
+            if (currentWritePage !== null) {
+                currentWritePage.onWriteProgress(msg)
+            }
+            return
+        }
         pendingCount = Math.max(0, pendingCount - 1)
         if (msg.type === "list") {
             if (currentGalleryPage !== null) {
@@ -264,10 +273,6 @@ NavigationPane {
         } else if (msg.type === "writeResult") {
             if (currentWritePage !== null) {
                 currentWritePage.onWriteResult(msg)
-            }
-        } else if (msg.type === "writeProgress") {
-            if (currentWritePage !== null) {
-                currentWritePage.onWriteProgress(msg)
             }
         } else if (msg.type === "error") {
             var op = msg.req ? msg.req.op : ""

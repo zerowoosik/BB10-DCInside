@@ -350,12 +350,41 @@ function __dcAgentMain() {
         return info;
     }
 
+    // 글쓰기 페이지의 캡차: 필드명이 댓글과 다르다 (#dcblock 입력 / #code ran).
+    // 코드 갤러리는 폼에 캡차 이미지가 박혀 있다. {url, ran} 또는 null.
+    function parseWriteCaptcha(html) {
+        var url = attrFrom(html, '<img[^>]+src="([^"]*captcha/code[^"]*)"');
+        if (!url) {
+            return null;
+        }
+        var ran = attrFrom(html, 'id="code"[^>]*value="([^"]*)"')
+                || attrFrom(html, 'name="code"[^>]*value="([^"]*)"')
+                || attrFrom(html, 'value="([^"]*)"[^>]*id="code"')
+                || attrFrom(html, 'dccode=([^&"]+)');
+        return { url: url.replace(/&amp;/g, "&"), ran: ran };
+    }
+
     function submitWrite(req, html, imgUrls) {
         var tk = parsePostTokens(html);
         var form = collectForm(html);
         if (!form || !form.action) {
-            fail(req, "글쓰기 폼을 찾지 못했습니다 (로그인 필요하거나 마크업 변경)");
+            // 진단: 폼을 못 찾으면 왜 그런지 원문 단서를 올린다.
+            var hasForm = (html || "").indexOf("writeForm") >= 0;
+            var snip = (html || "").replace(/\s+/g, " ").substring(0, 160);
+            fail(req, "글쓰기 폼 없음 (writeForm발견=" + hasForm
+                    + ", 로그인/마크업 확인) [" + snip + "]");
             return;
+        }
+        // 코드 갤러리: 아직 코드 안 받았으면 제출 말고 캡차부터 띄운다.
+        if (!req.captchaCode) {
+            var wc = parseWriteCaptcha(html);
+            if (wc) {
+                send({
+                    type: "writeResult", req: req, ok: false, captcha: true,
+                    captchaUrl: wc.url, ranCode: wc.ran
+                });
+                return;
+            }
         }
         // 본문 HTML: 텍스트(줄바꿈 <br>) + 업로드 이미지
         var memo = htmlEscape(req.memo).replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
@@ -397,12 +426,12 @@ function __dcAgentMain() {
                 try { out = JSON.parse(res); } catch (e) { out = null; }
                 if (out) {
                     // JSON 응답: {result:..} 또는 {cause:..}
+                    var wcR = parseWriteCaptcha(html);
                     if (out.result == 1 || out.result === true) {
                         send({ type: "writeResult", req: req, ok: true, url: out.url || "" });
-                    } else if (/캡차|코드|captcha|code/i.test(out.cause || "") && tk.pageRan) {
+                    } else if (/캡차|코드|captcha|code/i.test(out.cause || "") && wcR) {
                         send({ type: "writeResult", req: req, ok: false, captcha: true,
-                               captchaUrl: captchaUrlFor(tk.id || req.id, tk.pageRan),
-                               ranCode: tk.pageRan });
+                               captchaUrl: wcR.url, ranCode: wcR.ran });
                     } else {
                         send({ type: "writeResult", req: req, ok: false,
                                message: (out.cause || out.msg || "등록 실패")

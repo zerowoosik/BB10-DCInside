@@ -298,12 +298,8 @@ function __dcAgentMain() {
                 var r;
                 try { r = JSON.parse(xhr.responseText); } catch (e) { r = {}; }
                 if (r.result == 1 && r.thumb && r.thumb.length > 0) {
-                    var host = dcimgHost(gallId);
-                    var urls = [];
-                    for (var i = 0; i < r.thumb.length; i++) {
-                        urls.push(host + "viewimageM.php?no=" + r.thumb[i]);
-                    }
-                    onDone(urls);
+                    // raw 이미지 번호(no) 배열을 넘긴다 — 본문 img + iData 등록에 필요.
+                    onDone(r.thumb);
                 } else {
                     onErr((r.msg || "업로드 실패") + " [" + (xhr.responseText || "").substring(0, 80) + "]");
                 }
@@ -420,7 +416,7 @@ function __dcAgentMain() {
         return { url: url.replace(/&amp;/g, "&"), ran: ran };
     }
 
-    function submitWrite(req, html, imgUrls) {
+    function submitWrite(req, html, imgNos) {
         var tk = parsePostTokens(html);
         var form = collectForm(html);
         if (!form || !form.action) {
@@ -442,10 +438,16 @@ function __dcAgentMain() {
                 return;
             }
         }
-        // 본문 HTML: 텍스트(줄바꿈 <br>) + 업로드 이미지
+        // 본문 HTML: 텍스트(줄바꿈 <br>) + 업로드 이미지.
+        // dcinside는 본문 img_tag 외에 #iData 필드로 이미지를 등록해야 살린다
+        // (형식: img<순번>|<no>, ^@^ 구분 — insertChagneThum과 동일).
         var memo = htmlEscape(req.memo).replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
-        for (var k = 0; k < imgUrls.length; k++) {
-            memo += '<p><img src="' + imgUrls[k] + '" style="width:auto;"></p>';
+        var iData = "";
+        for (var k = 0; k < imgNos.length; k++) {
+            var no = imgNos[k];
+            memo += "<br><img src=https://dcimg6.dcinside.co.kr/viewimageM.php?no="
+                    + no + " alt=''/>";
+            iData += (iData ? "^@^" : "") + "img" + k + "|" + no;
         }
 
         wx("POST", "/ajax/access", "token_verify=dc_check2", {}, req, "access", function (accRes) {
@@ -469,6 +471,7 @@ function __dcAgentMain() {
                 f.code = req.ranCode;
             }
             if (tk.hideRobot) { f.GEY3JWF = tk.hideRobot; }
+            if (imgNos.length > 0) { f.iData = iData; }
 
             // action이 mupload.dcinside.com(크로스오리진)이라 XHR로는 못 쏜다.
             // 실사이트처럼 진짜 <form>을 숨긴 iframe에 navigation 제출한다
@@ -566,19 +569,19 @@ function __dcAgentMain() {
                 submitWrite(req, html, []);
                 return;
             }
-            // 사진들을 순서대로 업로드
-            var urls = [];
+            // 사진들을 순서대로 업로드 (raw 이미지 no 수집)
+            var imgNos = [];
             var idx = 0;
             function next() {
                 if (idx >= imgs.length) {
-                    submitWrite(req, html, urls);
+                    submitWrite(req, html, imgNos);
                     return;
                 }
                 var cur = imgs[idx];
                 send({ type: "writeProgress", req: req,
                        message: "사진 업로드 " + (idx + 1) + " / " + imgs.length });
                 uploadImage(req.id, cur, function (u) {
-                    for (var i = 0; i < u.length; i++) { urls.push(u[i]); }
+                    for (var i = 0; i < u.length; i++) { imgNos.push(u[i]); }
                     idx++;
                     next();
                 }, function (err) {

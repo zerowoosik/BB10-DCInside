@@ -135,13 +135,29 @@ function __dcAgentMain() {
         return encodeURIComponent(s == null ? "" : s);
     }
 
+    // dcinside의 댓글 anti-bot은 access/write XHR의 Referer가 실제 게시글
+    // 페이지인지 확인한다. 브리지는 robots.txt/홈에 주차돼 있어 Referer가
+    // 틀리므로, replaceState로 문서 URL을 게시글로 바꿔 Referer를 맞춘다.
+    // (same-origin이라 리로드 없이 URL만 바뀜)
+    function setReferer(path) {
+        try { history.replaceState({}, "", path); } catch (e) {}
+    }
+
     function doCommentWrite(req) {
-        httpGet("/board/" + enc(req.id) + "/" + enc(req.no), req, function (html) {
+        var postPath = "/board/" + enc(req.id) + "/" + enc(req.no);
+        setReferer(postPath);
+        httpGet(postPath, req, function (html) {
             var tk = parsePostTokens(html);
             httpPost("/ajax/access", "token_verify=com_submit", {}, req, function (accRes) {
                 var acc;
                 try { acc = JSON.parse(accRes); } catch (e) { acc = {}; }
                 var blockKey = acc.Block_key || "";
+                if (!blockKey) {
+                    // access 단계에서 거부됨(대개 봇 판정) — 원문을 그대로 올려 진단
+                    send({ type: "commentResult", req: req, ok: false,
+                           message: "access 거부: " + (acc.cause || accRes || "").substring(0, 120) });
+                    return;
+                }
                 try {
                     document.cookie = "cmtw_chk=" + blockKey + "; path=/";
                 } catch (ce) {}
@@ -188,7 +204,9 @@ function __dcAgentMain() {
                             ranCode: out.ran_code
                         });
                     } else {
-                        send({ type: "commentResult", req: req, ok: false, message: cause });
+                        send({ type: "commentResult", req: req, ok: false,
+                               message: cause + (out.result === undefined
+                                       ? " [write원문: " + (writeRes || "").substring(0, 100) + "]" : "") });
                     }
                 });
             });
@@ -196,7 +214,9 @@ function __dcAgentMain() {
     }
 
     function doCommentDelete(req) {
-        httpGet("/board/" + enc(req.id) + "/" + enc(req.no), req, function (html) {
+        var postPath = "/board/" + enc(req.id) + "/" + enc(req.no);
+        setReferer(postPath);
+        httpGet(postPath, req, function (html) {
             var tk = parsePostTokens(html);
             httpPost("/ajax/access", "token_verify=com_submitDel", {}, req, function (accRes) {
                 var acc;

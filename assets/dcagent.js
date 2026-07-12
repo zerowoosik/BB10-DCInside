@@ -241,6 +241,222 @@ function __dcAgentMain() {
         });
     }
 
+    // ---- 게시글 작성 (제목/내용/사진) ----
+    // 실제 모바일 write.min.js 흐름을 재현: 사진은 mupload로 업로드해 URL을
+    // 본문에 넣고, /ajax/access(dc_check2) → /ajax/w_filter → writeForm 폼을
+    // XHR POST로 제출한다. writeForm의 hidden 필드는 DOM으로 통째로 읽어
+    // 그대로 실어 보내고 동적 값만 덮어쓴다.
+    function htmlEscape(s) {
+        return (s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;");
+    }
+
+    function dcimgHost(gallId) {
+        var o = (gallId || "").replace("mi$", "").replace("pr$", "");
+        if (/^[0-9a-fA-F]/.test(o)) {
+            return "https://dcimg6.dcinside.co.kr/";
+        }
+        if (/^[g-mG-M]/.test(o)) {
+            return "https://dcimg7.dcinside.co.kr/";
+        }
+        return "https://dcimg8.dcinside.co.kr/";
+    }
+
+    function b64ToBlob(b64, mime) {
+        var bin = atob(b64);
+        var len = bin.length;
+        var arr = new Uint8Array(len);
+        for (var i = 0; i < len; i++) {
+            arr[i] = bin.charCodeAt(i);
+        }
+        return new Blob([arr], { type: mime || "image/jpeg" });
+    }
+
+    // 이미지 하나를 mupload에 올려 viewimageM URL을 콜백으로 돌려준다.
+    function uploadImage(gallId, img, onDone, onErr) {
+        var fd = new FormData();
+        fd.append("id", gallId);
+        try {
+            fd.append("upload[]", b64ToBlob(img.b64, img.mime), img.name || "photo.jpg");
+        } catch (e) {
+            onErr("이미지 변환 실패: " + e);
+            return;
+        }
+        var xhr = new XMLHttpRequest();
+        var done = false;
+        try {
+            xhr.open("POST", "https://mupload.dcinside.com/upload_img.php", true);
+            xhr.onreadystatechange = function () {
+                if (xhr.readyState !== 4 || done) {
+                    return;
+                }
+                done = true;
+                if (xhr.status < 200 || xhr.status >= 400) {
+                    onErr("업로드 HTTP " + xhr.status);
+                    return;
+                }
+                var r;
+                try { r = JSON.parse(xhr.responseText); } catch (e) { r = {}; }
+                if (r.result == 1 && r.thumb && r.thumb.length > 0) {
+                    var host = dcimgHost(gallId);
+                    var urls = [];
+                    for (var i = 0; i < r.thumb.length; i++) {
+                        urls.push(host + "viewimageM.php?no=" + r.thumb[i]);
+                    }
+                    onDone(urls);
+                } else {
+                    onErr((r.msg || "업로드 실패") + " [" + (xhr.responseText || "").substring(0, 80) + "]");
+                }
+            };
+            xhr.send(fd);
+        } catch (e) {
+            if (!done) {
+                done = true;
+                onErr("업로드 요청 실패: " + e);
+            }
+        }
+        window.setTimeout(function () {
+            if (!done) {
+                done = true;
+                try { xhr.abort(); } catch (e2) {}
+                onErr("업로드 시간 초과");
+            }
+        }, 45000);
+    }
+
+    function collectForm(html) {
+        var doc = parseDoc(html);
+        var form = doc.getElementById("writeForm");
+        if (!form) {
+            return null;
+        }
+        var info = { action: form.getAttribute("action") || "", fields: {} };
+        var els = form.querySelectorAll("input, textarea, select");
+        for (var i = 0; i < els.length; i++) {
+            var el = els[i];
+            var name = el.getAttribute("name");
+            if (!name) {
+                continue;
+            }
+            var type = (el.getAttribute("type") || "").toLowerCase();
+            if (type === "file" || type === "submit" || type === "button") {
+                continue;
+            }
+            if ((type === "checkbox" || type === "radio") && !el.checked) {
+                continue;
+            }
+            info.fields[name] = el.value != null ? el.value : "";
+        }
+        return info;
+    }
+
+    function submitWrite(req, html, imgUrls) {
+        var tk = parsePostTokens(html);
+        var form = collectForm(html);
+        if (!form || !form.action) {
+            fail(req, "글쓰기 폼을 찾지 못했습니다 (로그인 필요하거나 마크업 변경)");
+            return;
+        }
+        // 본문 HTML: 텍스트(줄바꿈 <br>) + 업로드 이미지
+        var memo = htmlEscape(req.memo).replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
+        for (var k = 0; k < imgUrls.length; k++) {
+            memo += '<p><img src="' + imgUrls[k] + '" style="width:auto;"></p>';
+        }
+
+        httpPost("/ajax/access", "token_verify=dc_check2", {}, req, function (accRes) {
+            var acc;
+            try { acc = JSON.parse(accRes); } catch (e) { acc = {}; }
+            if (acc.msg == 44) {
+                fail(req, "access 거부: " + (acc.data || accRes || "").toString().substring(0, 120));
+                return;
+            }
+            var blockKey = acc.Block_key || "";
+
+            // writeForm 필드 전체 + 동적 값 덮어쓰기
+            var f = form.fields;
+            f.subject = req.subject;
+            f.memo = memo;
+            if ("name" in f || req.nick) { f.name = req.nick; }
+            if ("password" in f || req.pw) { f.password = req.pw; }
+            if (blockKey) { f.Block_key = blockKey; }
+            if (req.captchaCode) {
+                f.dcblock = req.captchaCode;   // 게시글 캡차 입력칸
+                f.code = req.ranCode;
+            }
+            if (tk.hideRobot) { f.GEY3JWF = tk.hideRobot; }
+
+            var body = "";
+            for (var key in f) {
+                if (f.hasOwnProperty(key)) {
+                    body += (body ? "&" : "") + enc(key) + "=" + enc(f[key]);
+                }
+            }
+
+            httpPost(form.action, body, { "X-CSRF-TOKEN": tk.csrf }, req, function (res) {
+                var out = null;
+                try { out = JSON.parse(res); } catch (e) { out = null; }
+                if (out) {
+                    // JSON 응답: {result:..} 또는 {cause:..}
+                    if (out.result == 1 || out.result === true) {
+                        send({ type: "writeResult", req: req, ok: true, url: out.url || "" });
+                    } else if (/캡차|코드|captcha|code/i.test(out.cause || "") && tk.pageRan) {
+                        send({ type: "writeResult", req: req, ok: false, captcha: true,
+                               captchaUrl: captchaUrlFor(tk.id || req.id, tk.pageRan),
+                               ranCode: tk.pageRan });
+                    } else {
+                        send({ type: "writeResult", req: req, ok: false,
+                               message: (out.cause || out.msg || "등록 실패")
+                                       + " [" + (res || "").substring(0, 100) + "]" });
+                    }
+                    return;
+                }
+                // 폼 제출은 대개 성공 시 글 페이지로 리다이렉트된 HTML을 준다.
+                var loc = "";
+                var lm = /\/board\/[^\/"']+\/([0-9]+)/.exec(res || "");
+                if (lm) { loc = lm[0]; }
+                if (loc || /gallview-tit-box|gall_content|comment_box/.test(res || "")) {
+                    send({ type: "writeResult", req: req, ok: true, url: loc });
+                } else {
+                    send({ type: "writeResult", req: req, ok: false,
+                           message: "등록 결과 불명 [" + (res || "").substring(0, 120) + "]" });
+                }
+            });
+        });
+    }
+
+    function doWritePost(req) {
+        var writePath = "/write/" + enc(req.id);
+        setReferer(writePath);
+        httpGet(writePath, req, function (html) {
+            var imgs = req.images || [];
+            if (imgs.length === 0) {
+                submitWrite(req, html, []);
+                return;
+            }
+            // 사진들을 순서대로 업로드
+            var urls = [];
+            var idx = 0;
+            function next() {
+                if (idx >= imgs.length) {
+                    submitWrite(req, html, urls);
+                    return;
+                }
+                var cur = imgs[idx];
+                send({ type: "writeProgress", req: req,
+                       message: "사진 업로드 " + (idx + 1) + " / " + imgs.length });
+                uploadImage(req.id, cur, function (u) {
+                    for (var i = 0; i < u.length; i++) { urls.push(u[i]); }
+                    idx++;
+                    next();
+                }, function (err) {
+                    send({ type: "writeResult", req: req, ok: false,
+                           message: "사진 업로드 실패: " + err });
+                });
+            }
+            next();
+        });
+    }
+
     function doCommentDelete(req) {
         var postPath = "/board/" + enc(req.id) + "/" + enc(req.no);
         setReferer(postPath);
@@ -690,6 +906,8 @@ function __dcAgentMain() {
                     doCommentWrite(req);
                 } else if (req.op === "commentDel") {
                     doCommentDelete(req);
+                } else if (req.op === "write") {
+                    doWritePost(req);
                 } else {
                     fail(req, "unknown op");
                 }

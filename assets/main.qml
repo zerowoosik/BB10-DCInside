@@ -1,4 +1,5 @@
 import bb.cascades 1.4
+import bb.cascades.pickers 1.0
 import QtQuick 1.0
 import "dcagent.js" as Agent
 
@@ -24,6 +25,7 @@ NavigationPane {
     property variant currentGalleryPage: null
     property variant currentArticlePage: null
     property variant currentSearchPage: null
+    property variant currentWritePage: null
 
     property string mobileUserAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
@@ -54,6 +56,9 @@ NavigationPane {
         }
         if (page === currentSearchPage) {
             currentSearchPage = null
+        }
+        if (page === currentWritePage) {
+            currentWritePage = null
         }
         page.destroy()
     }
@@ -170,6 +175,17 @@ NavigationPane {
         return req.seq
     }
 
+    function requestWritePost(fields) {
+        var req = {
+            op: "write", seq: nextSeq(),
+            id: fields.id, subject: fields.subject, memo: fields.memo,
+            nick: fields.nick, pw: fields.pw, images: fields.images || [],
+            captchaCode: fields.captchaCode || "", ranCode: fields.ranCode || ""
+        }
+        sendReq(req)
+        return req.seq
+    }
+
     function pollTick() {
         if (bootPhase === 1) {
             bootWaitTicks = bootWaitTicks + 1
@@ -245,6 +261,14 @@ NavigationPane {
             if (currentArticlePage !== null) {
                 currentArticlePage.onCommentDelResult(msg)
             }
+        } else if (msg.type === "writeResult") {
+            if (currentWritePage !== null) {
+                currentWritePage.onWriteResult(msg)
+            }
+        } else if (msg.type === "writeProgress") {
+            if (currentWritePage !== null) {
+                currentWritePage.onWriteProgress(msg)
+            }
         } else if (msg.type === "error") {
             var op = msg.req ? msg.req.op : ""
             if (op === "list" && currentGalleryPage !== null) {
@@ -255,6 +279,8 @@ NavigationPane {
                 currentSearchPage.onSearchError(msg.message)
             } else if ((op === "comment" || op === "commentDel") && currentArticlePage !== null) {
                 currentArticlePage.onCommentError(msg.message)
+            } else if (op === "write" && currentWritePage !== null) {
+                currentWritePage.onWriteResult({ ok: false, message: msg.message })
             }
         }
     }
@@ -354,6 +380,13 @@ NavigationPane {
         var page = webPageDef.createObject()
         nav.push(page)
         page.start(url, title, refreshKind)
+    }
+
+    function openWritePost(galleryId, galleryName) {
+        var page = writePageDef.createObject()
+        currentWritePage = page
+        nav.push(page)
+        page.start(galleryId, galleryName)
     }
 
     function openImageViewer(kind, src, w, h) {
@@ -1195,6 +1228,316 @@ NavigationPane {
             }
         },
 
+        // ================= 네이티브 게시글 작성 =================
+        ComponentDefinition {
+            id: writePageDef
+            Page {
+                id: wpPage
+                property string pageKind: "writePost"
+                property string galleryId: ""
+                property string galleryName: ""
+                property variant photos: []          // {b64,mime,name,path}
+                property bool busy: false
+                property int expectSeq: -1
+                property bool captchaVisible: false
+                property string captchaRan: ""
+                property string captchaUrl: ""
+
+                function start(id, name) {
+                    galleryId = id
+                    galleryName = name
+                    wpNick.text = dcClient.lastCommentNick()
+                    wpPw.text = dcClient.lastCommentPw()
+                }
+
+                function addPhoto(path) {
+                    var d = dcClient.readUploadImage(path)
+                    if (! d.ok) {
+                        wpStatus.text = "사진을 읽지 못했습니다: " + (d.error || "")
+                        return
+                    }
+                    if (d.size > 100 * 1024 * 1024) {
+                        wpStatus.text = "사진이 너무 큽니다 (100MB 초과)"
+                        return
+                    }
+                    var arr = photos
+                    arr.push({ b64: d.b64, mime: d.mime, name: d.name, path: path })
+                    photos = arr
+                    var thumb = wpThumbDef.createObject()
+                    thumb.imageSource = path.indexOf("file://") === 0 ? path : "file://" + path
+                    wpThumbStrip.add(thumb)
+                    wpStatus.text = photos.length + "장 첨부됨"
+                }
+
+                function clearPhotos() {
+                    photos = []
+                    wpThumbStrip.removeAll()
+                    wpStatus.text = ""
+                }
+
+                function submit() {
+                    if (busy) {
+                        return
+                    }
+                    var subject = wpTitle.text.replace(/^\s+|\s+$/g, "")
+                    var memo = wpBody.text
+                    var nick = wpNick.text.replace(/^\s+|\s+$/g, "")
+                    var pw = wpPw.text
+                    if (subject.length === 0) {
+                        wpStatus.text = "제목을 입력해 주세요"
+                        return
+                    }
+                    if (memo.replace(/^\s+|\s+$/g, "").length === 0 && photos.length === 0) {
+                        wpStatus.text = "내용을 입력하거나 사진을 첨부해 주세요"
+                        return
+                    }
+                    if (nick.length === 0) {
+                        wpStatus.text = "닉네임을 입력해 주세요"
+                        return
+                    }
+                    if (pw.length < 2) {
+                        wpStatus.text = "비밀번호를 2자리 이상 입력해 주세요"
+                        return
+                    }
+                    busy = true
+                    wpStatus.text = "등록 중…"
+                    dcClient.saveCommentNick(nick)
+                    dcClient.saveCommentPw(pw)
+                    expectSeq = nav.requestWritePost({
+                        id: galleryId, subject: subject, memo: memo,
+                        nick: nick, pw: pw, images: photos,
+                        captchaCode: captchaVisible ? wpCaptcha.text : "",
+                        ranCode: captchaVisible ? captchaRan : ""
+                    })
+                }
+
+                function onWriteProgress(msg) {
+                    wpStatus.text = msg.message || "처리 중…"
+                }
+
+                function onWriteResult(msg) {
+                    if (msg.req && msg.req.seq !== expectSeq) {
+                        return
+                    }
+                    busy = false
+                    if (msg.ok) {
+                        wpStatus.text = "등록 완료"
+                        if (nav.currentGalleryPage !== null) {
+                            nav.currentGalleryPage.reload()
+                        }
+                        nav.pop()
+                        return
+                    }
+                    if (msg.captcha) {
+                        captchaVisible = true
+                        captchaRan = msg.ranCode
+                        captchaUrl = msg.captchaUrl
+                        wpCaptchaImg.html = "<html><body style=\"margin:0;background:#fff\">"
+                                + "<img src=\"" + msg.captchaUrl + "\" style=\"height:60px\"/></body></html>"
+                        wpStatus.text = "코드를 입력해 주세요"
+                        return
+                    }
+                    wpStatus.text = msg.message || "등록 실패"
+                }
+
+                function reloadCaptcha() {
+                    if (captchaUrl.length === 0) {
+                        return
+                    }
+                    wpCaptcha.text = ""
+                    wpCaptchaImg.html = "<html><body style=\"margin:0;background:#fff\">"
+                            + "<img src=\"" + captchaUrl + "&v=" + (new Date()).getTime()
+                            + "\" style=\"height:60px\"/></body></html>"
+                }
+
+                titleBar: TitleBar {
+                    title: "글쓰기"
+                    dismissAction: ActionItem {
+                        title: "닫기"
+                        onTriggered: nav.pop()
+                    }
+                    acceptAction: ActionItem {
+                        title: "등록"
+                        enabled: ! wpPage.busy
+                        onTriggered: wpPage.submit()
+                    }
+                }
+
+                attachedObjects: [
+                    FilePicker {
+                        id: wpPicker
+                        type: FileType.Picture
+                        title: "사진 선택"
+                        mode: FilePickerMode.PickerMultiple
+                        onFileSelected: {
+                            for (var i = 0; i < selectedFiles.length; i++) {
+                                wpPage.addPhoto(selectedFiles[i])
+                            }
+                        }
+                    },
+                    ComponentDefinition {
+                        id: wpThumbDef
+                        ImageView {
+                            preferredWidth: 150
+                            preferredHeight: 150
+                            rightMargin: 8
+                            scalingMethod: ScalingMethod.AspectFill
+                        }
+                    }
+                ]
+
+                ScrollView {
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    scrollViewProperties.scrollMode: ScrollMode.Vertical
+
+                    Container {
+                        background: Color.create("#121216")
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        leftPadding: 24
+                        rightPadding: 24
+                        topPadding: 16
+                        bottomPadding: 40
+
+                        Label {
+                            text: wpPage.galleryName + " 갤러리에 글쓰기"
+                            textStyle.color: Color.create("#8f8f98")
+                            textStyle.base: SystemDefaults.TextStyles.SmallText
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            topMargin: 10
+                            layout: StackLayout {
+                                orientation: LayoutOrientation.LeftToRight
+                            }
+
+                            TextField {
+                                id: wpNick
+                                hintText: "닉네임"
+                                maximumLength: 10
+                                layoutProperties: StackLayoutProperties {
+                                    spaceQuota: 1
+                                }
+                            }
+
+                            TextField {
+                                id: wpPw
+                                hintText: "비밀번호"
+                                maximumLength: 20
+                                inputMode: TextFieldInputMode.Password
+                                leftMargin: 12
+                                layoutProperties: StackLayoutProperties {
+                                    spaceQuota: 1
+                                }
+                            }
+                        }
+
+                        TextField {
+                            id: wpTitle
+                            hintText: "제목"
+                            topMargin: 12
+                            maximumLength: 100
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        TextArea {
+                            id: wpBody
+                            hintText: "내용을 입력해 주세요"
+                            topMargin: 12
+                            preferredHeight: 520
+                            horizontalAlignment: HorizontalAlignment.Fill
+                        }
+
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            topMargin: 12
+                            layout: StackLayout {
+                                orientation: LayoutOrientation.LeftToRight
+                            }
+
+                            Button {
+                                text: "사진 추가"
+                                color: Color.create("#4a5bc4")
+                                onClicked: wpPicker.open()
+                            }
+
+                            Button {
+                                text: "사진 비우기"
+                                leftMargin: 8
+                                visible: wpPage.photos.length > 0
+                                onClicked: wpPage.clearPhotos()
+                            }
+                        }
+
+                        Container {
+                            id: wpThumbStrip
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            topMargin: 10
+                            layout: StackLayout {
+                                orientation: LayoutOrientation.LeftToRight
+                            }
+                        }
+
+                        // captcha (코드 갤러리에서만)
+                        Container {
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            visible: wpPage.captchaVisible
+                            topMargin: 14
+                            layout: StackLayout {
+                                orientation: LayoutOrientation.LeftToRight
+                            }
+
+                            WebView {
+                                id: wpCaptchaImg
+                                preferredWidth: 200
+                                preferredHeight: 70
+                                verticalAlignment: VerticalAlignment.Center
+                            }
+
+                            ImageButton {
+                                defaultImageSource: "asset:///icons/ic_refresh.png"
+                                pressedImageSource: "asset:///icons/ic_refresh.png"
+                                preferredWidth: 64
+                                preferredHeight: 64
+                                leftMargin: 6
+                                verticalAlignment: VerticalAlignment.Center
+                                onClicked: wpPage.reloadCaptcha()
+                            }
+
+                            TextField {
+                                id: wpCaptcha
+                                hintText: "코드 입력"
+                                leftMargin: 8
+                                verticalAlignment: VerticalAlignment.Center
+                                layoutProperties: StackLayoutProperties {
+                                    spaceQuota: 1
+                                }
+                            }
+                        }
+
+                        Label {
+                            id: wpStatus
+                            visible: text.length > 0
+                            multiline: true
+                            topMargin: 14
+                            textStyle.color: Color.create("#ffb43a")
+                            textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                        }
+
+                        Button {
+                            text: wpPage.busy ? "등록 중…" : "등록"
+                            color: Color.create("#4a5bc4")
+                            enabled: ! wpPage.busy
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            topMargin: 16
+                            onClicked: wpPage.submit()
+                        }
+                    }
+                }
+            }
+        },
+
         // ================= search page =================
         ComponentDefinition {
             id: searchPageDef
@@ -1490,8 +1833,7 @@ NavigationPane {
                         title: "글쓰기"
                         imageSource: "asset:///icons/ic_write.png"
                         ActionBar.placement: ActionBarPlacement.OnBar
-                        onTriggered: nav.openWebPage("https://m.dcinside.com/write/" + gPage.galleryId,
-                                gPage.galleryName + " · 글쓰기", "gallery")
+                        onTriggered: nav.openWritePost(gPage.galleryId, gPage.galleryName)
                     }
                 ]
 

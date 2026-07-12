@@ -8,6 +8,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QNetworkCookieJar>
 #include <QNetworkRequest>
 #include <QRegExp>
@@ -274,6 +275,46 @@ QString DcClient::imageExtension(const QByteArray &bytes) const
         return ".webp";
     }
     return ".jpg";
+}
+
+QVariantMap DcClient::readUploadImage(const QString &path)
+{
+    QVariantMap out;
+    out["ok"] = false;
+    QString p = path;
+    if (p.startsWith("file://")) {
+        p = p.mid(7);
+    }
+    QFile f(p);
+    if (!f.open(QIODevice::ReadOnly)) {
+        out["error"] = "파일을 열 수 없습니다";
+        return out;
+    }
+    const QByteArray bytes = f.readAll();
+    f.close();
+    if (bytes.isEmpty()) {
+        out["error"] = "빈 파일";
+        return out;
+    }
+    const QString ext = imageExtension(bytes);
+    QString mime = "image/jpeg";
+    if (ext == ".png") {
+        mime = "image/png";
+    } else if (ext == ".gif") {
+        mime = "image/gif";
+    } else if (ext == ".webp") {
+        mime = "image/webp";
+    }
+    QString name = QFileInfo(p).fileName();
+    if (name.isEmpty()) {
+        name = QString("photo_%1%2").arg(++m_imageSerial).arg(ext);
+    }
+    out["ok"] = true;
+    out["b64"] = QString::fromLatin1(bytes.toBase64());
+    out["mime"] = mime;
+    out["name"] = name;
+    out["size"] = bytes.size();
+    return out;
 }
 
 QString DcClient::saveImageToGallery(const QString &srcPath)

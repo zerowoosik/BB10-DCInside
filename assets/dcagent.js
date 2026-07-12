@@ -128,7 +128,20 @@ function __dcAgentMain() {
         var titEl = attrFrom(html, '<span class="tit">([\\s\\S]*?)</span>');
         t.subject = titEl.replace(/<[^>]+>/g, "").replace(/\s+/g, " ")
                 .replace(/^\s+|\s+$/g, "").substring(0, 40);
+        // 코드(캡차) 등록된 갤러리는 서버가 댓글 폼에 캡차를 미리 렌더한다.
+        // 그 hidden ran_code를 읽어두면 첫 제출 전에 캡차를 띄울 수 있다.
+        // (rand_codeC input value, 또는 code_img src의 dccode= 에서 추출)
+        t.pageRan = attrFrom(html, 'id="rand_codeC"[^>]*value="([^"]*)"')
+                || attrFrom(html, 'name="rand_codeC"[^>]*value="([^"]*)"')
+                || attrFrom(html, 'value="([^"]*)"[^>]*id="rand_codeC"')
+                || attrFrom(html, 'id="code_img"[^>]*dccode=([^&"]+)')
+                || attrFrom(html, 'dccode=([^&"]+)[^>]*id="code_img"');
         return t;
+    }
+
+    function captchaUrlFor(id, ran) {
+        return "https://m.dcinside.com/captcha/code?id=" + enc(id)
+                + "&dccode=" + enc(ran) + "&type=F&t=" + (new Date()).getTime();
     }
 
     function enc(s) {
@@ -148,6 +161,16 @@ function __dcAgentMain() {
         setReferer(postPath);
         httpGet(postPath, req, function (html) {
             var tk = parsePostTokens(html);
+            // 코드 갤러리: 폼에 캡차가 미리 박혀 있는데 아직 코드를 안 받았으면
+            // 제출하지 말고 캡차부터 띄운다 (헛제출 1회 방지).
+            if (!req.captchaCode && tk.pageRan) {
+                send({
+                    type: "commentResult", req: req, ok: false, captcha: true,
+                    captchaUrl: captchaUrlFor(tk.id || req.id, tk.pageRan),
+                    ranCode: tk.pageRan
+                });
+                return;
+            }
             httpPost("/ajax/access", "token_verify=com_submit", {}, req, function (accRes) {
                 var acc;
                 try { acc = JSON.parse(accRes); } catch (e) { acc = {}; }
@@ -195,13 +218,18 @@ function __dcAgentMain() {
                         return;
                     }
                     var cause = out.cause || "댓글 등록 실패";
-                    if (cause === "captcha") {
+                    if (cause === "captcha" && out.ran_code) {
                         send({
                             type: "commentResult", req: req, ok: false, captcha: true,
-                            captchaUrl: "https://m.dcinside.com/captcha/code?id="
-                                    + enc(tk.id || req.id) + "&dccode=" + enc(out.ran_code)
-                                    + "&type=F&t=" + (new Date()).getTime(),
+                            captchaUrl: captchaUrlFor(tk.id || req.id, out.ran_code),
                             ranCode: out.ran_code
+                        });
+                    } else if (/캡차|코드|captcha|code/i.test(cause) && tk.pageRan) {
+                        // 코드 요구인데 ran_code가 응답에 없으면 폼에 박힌 걸 쓴다
+                        send({
+                            type: "commentResult", req: req, ok: false, captcha: true,
+                            captchaUrl: captchaUrlFor(tk.id || req.id, tk.pageRan),
+                            ranCode: tk.pageRan
                         });
                     } else {
                         send({ type: "commentResult", req: req, ok: false,

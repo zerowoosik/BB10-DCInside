@@ -450,6 +450,22 @@ function __dcAgentMain() {
         var textHtml = htmlEscape(req.memo).replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
         var memo = imgHtml + textHtml;
 
+        // writeForm 필드 전체 + 동적 값 덮어쓰기
+        var f = form.fields;
+        f.subject = req.subject;
+        f.memo = memo;
+        if ("name" in f || req.nick) { f.name = req.nick; }
+        if ("password" in f || req.pw) { f.password = req.pw; }
+        if (req.captchaCode) {
+            f.dcblock = req.captchaCode;   // 게시글 캡차 입력칸
+            f.code = req.ranCode;
+        }
+        if (tk.hideRobot) { f.GEY3JWF = tk.hideRobot; }
+        var action = form.action || ("/write/" + enc(req.id));
+        var gallId = f.gall_id || req.id;
+        var isMini = ("is_mini" in f) ? 1 : 0;
+        var isPerson = ("is_person" in f) ? 1 : 0;
+
         wx("POST", "/ajax/access", "token_verify=dc_check2", {}, req, "access", function (accRes) {
             var acc;
             try { acc = JSON.parse(accRes); } catch (e) { acc = {}; }
@@ -457,26 +473,38 @@ function __dcAgentMain() {
                 fail(req, "access 거부: " + (acc.data || accRes || "").toString().substring(0, 120));
                 return;
             }
-            var blockKey = acc.Block_key || "";
+            if (acc.Block_key) { f.Block_key = acc.Block_key; }
 
-            // writeForm 필드 전체 + 동적 값 덮어쓰기
-            var f = form.fields;
-            f.subject = req.subject;
-            f.memo = memo;
-            if ("name" in f || req.nick) { f.name = req.nick; }
-            if ("password" in f || req.pw) { f.password = req.pw; }
-            if (blockKey) { f.Block_key = blockKey; }
-            if (req.captchaCode) {
-                f.dcblock = req.captchaCode;   // 게시글 캡차 입력칸
-                f.code = req.ranCode;
-            }
-            if (tk.hideRobot) { f.GEY3JWF = tk.hideRobot; }
-
-            // action이 mupload.dcinside.com(크로스오리진)이라 XHR로는 못 쏜다.
-            // 실사이트처럼 진짜 <form>을 숨긴 iframe에 navigation 제출한다
-            // (navigation은 CORS 무관). 응답은 못 읽으므로 목록으로 확인.
-            var action = form.action || ("/write/" + enc(req.id));
-            submitViaForm(req, action, f);
+            // w_filter (same-origin) — 실사이트가 제출 직전에 호출하는 콘텐츠
+            // 검증. 응답을 읽을 수 있어 거부 사유가 그대로 드러난다.
+            var wfBody = "subject=" + enc(req.subject)
+                    + "&memo=" + enc(memo)
+                    + "&id=" + enc(gallId)
+                    + "&captcha_code=" + enc(req.captchaCode || "")
+                    + "&rand_code=" + enc(req.ranCode || "")
+                    + "&mode=" + enc(f.mode || "")
+                    + "&is_mini=" + isMini
+                    + "&is_person=" + isPerson
+                    + "&nickname=" + enc(req.nick || "");
+            wx("POST", "/ajax/w_filter", wfBody, { "X-CSRF-TOKEN": tk.csrf }, req, "w_filter",
+                    function (wfRes) {
+                var wf;
+                try { wf = JSON.parse(wfRes); } catch (e) { wf = null; }
+                if (wf && (wf.result == 0 || wf.result === false)) {
+                    var wcR = parseWriteCaptcha(html);
+                    if (/캡차|코드|captcha|code/i.test(wf.cause || "") && wcR) {
+                        send({ type: "writeResult", req: req, ok: false, captcha: true,
+                               captchaUrl: wcR.url, ranCode: wcR.ran });
+                    } else {
+                        send({ type: "writeResult", req: req, ok: false,
+                               message: "등록 거부(w_filter): "
+                                       + (wf.cause || wfRes || "").toString().substring(0, 200) });
+                    }
+                    return;
+                }
+                // 통과 → mupload write_new.php로 폼 navigation 제출.
+                submitViaForm(req, action, f);
+            });
         });
     }
 

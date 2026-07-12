@@ -298,7 +298,7 @@ function __dcAgentMain() {
                 var r;
                 try { r = JSON.parse(xhr.responseText); } catch (e) { r = {}; }
                 if (r.result == 1 && r.thumb && r.thumb.length > 0) {
-                    // raw 이미지 번호(no) 배열을 넘긴다 — 본문 img + iData 등록에 필요.
+                    // raw 이미지 번호(no) 배열을 넘긴다 — 본문 img src 구성용.
                     onDone(r.thumb);
                 } else {
                     onErr((r.msg || "업로드 실패") + " [" + (xhr.responseText || "").substring(0, 80) + "]");
@@ -439,15 +439,13 @@ function __dcAgentMain() {
             }
         }
         // 본문 HTML: 이미지(항상 맨 위) + 텍스트.
-        // dcinside는 본문 img_tag 외에 #iData 필드로 이미지를 등록해야 살린다
-        // (형식: img<순번>|<no>, ^@^ 구분 — insertChagneThum과 동일).
+        // 사진은 summernote insertImage와 동일하게 임시 URL(viewimageM.php?no=)
+        // <img>만 넣으면 제출 시 서버가 영구 이미지로 변환한다 (iData는 디시콘/
+        // 유튜브/투표 전용 — 사진에 넣으면 오히려 등록이 거부된다).
+        var imgHost = dcimgHost(req.id);
         var imgHtml = "";
-        var iData = "";
         for (var k = 0; k < imgNos.length; k++) {
-            var no = imgNos[k];
-            imgHtml += "<img src=https://dcimg6.dcinside.co.kr/viewimageM.php?no="
-                    + no + " alt=''/><br>";
-            iData += (iData ? "^@^" : "") + "img" + k + "|" + no;
+            imgHtml += '<img src="' + imgHost + 'viewimageM.php?no=' + imgNos[k] + '"><br>';
         }
         var textHtml = htmlEscape(req.memo).replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
         var memo = imgHtml + textHtml;
@@ -473,7 +471,6 @@ function __dcAgentMain() {
                 f.code = req.ranCode;
             }
             if (tk.hideRobot) { f.GEY3JWF = tk.hideRobot; }
-            if (imgNos.length > 0) { f.iData = iData; }
 
             // action이 mupload.dcinside.com(크로스오리진)이라 XHR로는 못 쏜다.
             // 실사이트처럼 진짜 <form>을 숨긴 iframe에 navigation 제출한다
@@ -512,29 +509,64 @@ function __dcAgentMain() {
 
         send({ type: "writeProgress", req: req, message: "등록 전송 중…" });
         var settled = false;
-        function done() {
-            if (settled) {
+        var submitted = false;
+
+        // write_new.php는 성공 시 글 페이지(m.dcinside.com=same-origin)로
+        // 리다이렉트하므로 iframe 내용을 읽어 성공/실패·서버메시지를 잡는다.
+        // 실패로 mupload(cross-origin)에 머물면 읽기가 막혀(throw) 목록확인으로.
+        ifr.onload = function () {
+            if (!submitted || settled) {
                 return;
             }
+            var url = "";
+            var txt = "";
+            var readable = false;
+            try {
+                var w = ifr.contentWindow;
+                url = w.location.href;
+                if (url === "about:blank") {
+                    return;
+                }
+                var d = w.document;
+                readable = true;
+                txt = (d.body ? (d.body.innerText || d.body.textContent || "") : "")
+                        .replace(/\s+/g, " ").replace(/^\s+|\s+$/g, "");
+            } catch (e) {
+                readable = false;   // cross-origin (mupload 에러페이지 추정)
+            }
             settled = true;
-            // 제출 완료 후 목록에서 내 글 확인 (약간 지연 후)
-            window.setTimeout(function () { verifyWrite(req, 0); }, 1200);
-        }
-        // 크로스오리진 iframe이라 내용은 못 읽지만 load 이벤트는 뜬다.
-        ifr.onload = function () { done(); };
+            var m = /\/board\/[^\/?#"']+\/([0-9]+)/.exec(url);
+            if (m) {
+                send({ type: "writeResult", req: req, ok: true,
+                       url: "/board/" + req.id + "/" + m[1] });
+            } else if (readable) {
+                // same-origin인데 글이 아님 = 서버가 에러/알림 페이지를 준 것
+                send({ type: "writeResult", req: req, ok: false,
+                       message: "등록 거부 — " + (txt.substring(0, 200) || ("url=" + url)) });
+            } else {
+                // 못 읽음 → 목록에서 확인 (여기 걸리면 대개 실패)
+                verifyWrite(req, 0, "제출응답 읽기불가(cross-origin)");
+            }
+        };
         try {
+            submitted = true;
             form.submit();
         } catch (e) {
+            settled = true;
             send({ type: "writeResult", req: req, ok: false,
                    message: "폼 제출 실패: " + e + " (action=" + action + ")" });
             return;
         }
-        // load가 안 오는 경우 대비 폴백
-        window.setTimeout(done, 9000);
+        window.setTimeout(function () {
+            if (!settled) {
+                settled = true;
+                verifyWrite(req, 0, "제출응답 없음(타임아웃)");
+            }
+        }, 12000);
     }
 
     // 목록을 받아 방금 쓴 제목이 상단에 있으면 성공으로 판정한다.
-    function verifyWrite(req, attempt) {
+    function verifyWrite(req, attempt, diag) {
         send({ type: "writeProgress", req: req, message: "등록 확인 중…" });
         httpGet("/board/" + enc(req.id), req, function (html) {
             var posts = parseList(html);
@@ -553,11 +585,10 @@ function __dcAgentMain() {
                 send({ type: "writeResult", req: req, ok: true,
                        url: "/board/" + req.id + "/" + found.no });
             } else if (attempt < 2) {
-                window.setTimeout(function () { verifyWrite(req, attempt + 1); }, 1500);
+                window.setTimeout(function () { verifyWrite(req, attempt + 1, diag); }, 1500);
             } else {
                 send({ type: "writeResult", req: req, ok: false,
-                       message: "제출은 보냈지만 목록에서 확인하지 못했습니다 — "
-                               + "잠시 후 목록을 새로고침해 확인하세요 (코드/차단 가능성)" });
+                       message: "등록 실패 — 목록에 없음 [" + (diag || "") + "]" });
             }
         });
     }

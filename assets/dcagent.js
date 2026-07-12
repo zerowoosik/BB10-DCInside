@@ -438,17 +438,19 @@ function __dcAgentMain() {
                 return;
             }
         }
-        // 본문 HTML: 텍스트(줄바꿈 <br>) + 업로드 이미지.
+        // 본문 HTML: 이미지(항상 맨 위) + 텍스트.
         // dcinside는 본문 img_tag 외에 #iData 필드로 이미지를 등록해야 살린다
         // (형식: img<순번>|<no>, ^@^ 구분 — insertChagneThum과 동일).
-        var memo = htmlEscape(req.memo).replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
+        var imgHtml = "";
         var iData = "";
         for (var k = 0; k < imgNos.length; k++) {
             var no = imgNos[k];
-            memo += "<br><img src=https://dcimg6.dcinside.co.kr/viewimageM.php?no="
-                    + no + " alt=''/>";
+            imgHtml += "<img src=https://dcimg6.dcinside.co.kr/viewimageM.php?no="
+                    + no + " alt=''/><br>";
             iData += (iData ? "^@^" : "") + "img" + k + "|" + no;
         }
+        var textHtml = htmlEscape(req.memo).replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
+        var memo = imgHtml + textHtml;
 
         wx("POST", "/ajax/access", "token_verify=dc_check2", {}, req, "access", function (accRes) {
             var acc;

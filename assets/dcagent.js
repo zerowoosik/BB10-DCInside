@@ -321,28 +321,65 @@ function __dcAgentMain() {
         }, 45000);
     }
 
+    function attrOf(tag, attr) {
+        var m = new RegExp(attr + '\\s*=\\s*"([^"]*)"', "i").exec(tag)
+                || new RegExp(attr + "\\s*=\\s*'([^']*)'", "i").exec(tag);
+        return m ? m[1] : null;
+    }
+
+    // 구형 엔진의 DOM 파싱이 큰 글쓰기 폼의 히든 필드를 누락하는 경우가 있어
+    // 원문 HTML을 정규식으로 훑어 input/textarea/select를 모두 모은다.
     function collectForm(html) {
-        var doc = parseDoc(html);
-        var form = doc.getElementById("writeForm");
-        if (!form) {
+        // form action
+        var formTag = /<form\b[^>]*id\s*=\s*["']writeForm["'][^>]*>/i.exec(html || "");
+        if (!formTag) {
             return null;
         }
-        var info = { action: form.getAttribute("action") || "", fields: {} };
-        var els = form.querySelectorAll("input, textarea, select");
-        for (var i = 0; i < els.length; i++) {
-            var el = els[i];
-            var name = el.getAttribute("name");
+        var action = attrOf(formTag[0], "action") || "";
+        var info = { action: action, fields: {} };
+
+        // input 태그 전부
+        var inputRe = /<input\b[^>]*>/gi;
+        var m;
+        while ((m = inputRe.exec(html)) !== null) {
+            var tag = m[0];
+            var name = attrOf(tag, "name");
             if (!name) {
                 continue;
             }
-            var type = (el.getAttribute("type") || "").toLowerCase();
-            if (type === "file" || type === "submit" || type === "button") {
+            var type = (attrOf(tag, "type") || "text").toLowerCase();
+            if (type === "file" || type === "submit" || type === "button"
+                    || type === "image" || type === "reset") {
                 continue;
             }
-            if ((type === "checkbox" || type === "radio") && !el.checked) {
+            if ((type === "checkbox" || type === "radio")
+                    && !/\bchecked\b/i.test(tag)) {
                 continue;
             }
-            info.fields[name] = el.value != null ? el.value : "";
+            var val = attrOf(tag, "value");
+            info.fields[name] = val != null ? val : "";
+        }
+
+        // textarea (값은 태그 사이 내용 — 우리가 memo 등으로 덮어씀)
+        var taRe = /<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/gi;
+        while ((m = taRe.exec(html)) !== null) {
+            var tn = attrOf("<x " + m[1] + ">", "name");
+            if (tn && !(tn in info.fields)) {
+                info.fields[tn] = m[2] || "";
+            }
+        }
+
+        // select (선택된 option 값)
+        var selRe = /<select\b([^>]*)>([\s\S]*?)<\/select>/gi;
+        while ((m = selRe.exec(html)) !== null) {
+            var sn = attrOf("<x " + m[1] + ">", "name");
+            if (!sn || (sn in info.fields)) {
+                continue;
+            }
+            var body = m[2] || "";
+            var opt = /<option\b[^>]*\bselected\b[^>]*>/i.exec(body)
+                    || /<option\b[^>]*>/i.exec(body);
+            info.fields[sn] = opt ? (attrOf(opt[0], "value") || "") : "";
         }
         return info;
     }
@@ -604,17 +641,21 @@ function __dcAgentMain() {
             return;
         }
         httpGet(url, req, function (html) {
-            var conv = /viewimage\.php\?/.test(html) || /data-fileno/.test(html);
+            // 본문 영역(.thum-txtin)만 검사 — 광고/아이콘 이미지 오탐 방지.
+            var bx = /class="[^"]*thum-txtin[^"]*"[\s\S]{0,4000}/i.exec(html);
+            var body = bx ? bx[0] : html;
+            var rawM = /viewimageM\.php/i.test(body);
+            var esc = /&lt;img/i.test(body);
+            var conv = ! rawM && ! esc
+                    && (/viewimage\.php\?/i.test(body) || /data-fileno/i.test(body));
             if (conv) {
                 send({ type: "writeResult", req: req, ok: true, url: url });
                 return;
             }
             // 이미지가 변환 안 됨 — 저장된 마크업을 그대로 올려 원인 파악.
-            var esc = /&lt;img/i.test(html);
-            var rawM = /viewimageM\.php/i.test(html);
-            var m = /(&lt;img[\s\S]{0,120})/i.exec(html)
-                    || /(<img[^>]{0,160}>)/i.exec(html)
-                    || /thum-txtin[\s\S]{0,200}/i.exec(html);
+            var m = /(&lt;img[\s\S]{0,120})/i.exec(body)
+                    || /(<img[^>]{0,160}>)/i.exec(body)
+                    || /thum-txtin[\s\S]{0,200}/i.exec(body);
             var snip = m ? m[0].replace(/\s+/g, " ").substring(0, 200) : "(img 못찾음)";
             send({ type: "writeResult", req: req, ok: false,
                    url: url,
@@ -841,20 +882,38 @@ function __dcAgentMain() {
             } else if (nickClass.indexOf("gonick") >= 0) {
                 nickType = "g";
             }
-            if (!posts._dbg) {
-                var dbgParts = [];
-                for (var gi = 0; gi < info.length; gi++) {
-                    dbgParts.push(gi + '="' + trimText(info[gi].textContent) + '"');
+            // .ginfo li = [말머리(옵션), 작성자, 시간/날짜, "조회 N", "추천 N"].
+            // 갤러리마다 말머리 유무로 인덱스가 밀리므로 라벨/패턴으로 잡는다.
+            var gWriter = "";
+            var gWhen = "";
+            var gViews = "";
+            var gRec = "";
+            var whenIdx = -1;
+            for (var gi = 0; gi < info.length; gi++) {
+                var gt = trimText(info[gi].textContent);
+                if (gt.indexOf("조회") >= 0) {
+                    gViews = digits(gt);
+                } else if (gt.indexOf("추천") >= 0) {
+                    gRec = digits(gt);
+                } else if (whenIdx < 0
+                        && /(\d{1,2}:\d{2})|(\d{2,4}[.\-]\d{1,2})/.test(gt)) {
+                    gWhen = gt;
+                    whenIdx = gi;
                 }
-                posts._dbg = "ginfo[" + info.length + "] " + dbgParts.join(" ");
+            }
+            // 작성자 = 시간 바로 앞 항목 (없으면 첫 항목)
+            if (whenIdx > 0) {
+                gWriter = trimText(info[whenIdx - 1].textContent);
+            } else if (info.length > 0) {
+                gWriter = trimText(info[0].textContent);
             }
             posts.push({
                 no: no,
                 title: title,
-                writer: info.length > 0 ? trimText(info[0].textContent) : "",
-                date: info.length > 1 ? trimText(info[1].textContent) : "",
-                views: info.length > 2 ? digits(info[2].textContent) : "",
-                recommend: info.length > 3 ? digits(info[3].textContent) : "",
+                writer: gWriter,
+                date: gWhen,
+                views: gViews,
+                recommend: gRec,
                 comments: digits(txt(li, ".rt .ct")),
                 hasImage: q(li, ".sp-lst-img") ? 1 : 0,
                 nickType: nickType
@@ -1126,8 +1185,7 @@ function __dcAgentMain() {
                             "?page=" + (req.page || 1) +
                             (req.recommend ? "&recommend=1" : "");
                     httpGet(url, req, function (html) {
-                        var pl = parseList(html);
-                        send({ type: "list", req: req, posts: pl, dbg: pl._dbg || "" });
+                        send({ type: "list", req: req, posts: parseList(html) });
                     });
                 } else if (req.op === "article") {
                     httpGet("/board/" + encodeURIComponent(req.id) + "/" +

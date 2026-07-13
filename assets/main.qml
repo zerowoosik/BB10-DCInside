@@ -1707,6 +1707,9 @@ NavigationPane {
                     if (msg.req && msg.req.seq !== expectSeq) {
                         return
                     }
+                    if (msg.dbg && msg.dbg.length > 0) {
+                        dcClient.writeDebugLog("LIST " + msg.dbg)
+                    }
                     var posts = msg.posts || []
                     var append = msg.req && msg.req.append === 1
                     if (append) {
@@ -1766,13 +1769,25 @@ NavigationPane {
                 }
 
                 actions: [
+                    // 동적 imageSource는 액션바에서 아이콘 갱신이 안 되는 경우가
+                    // 있어, 정적 아이콘의 버튼 두 개를 visible로 전환한다.
                     ActionItem {
-                        title: gPage.recommendMode ? "전체글" : "개념글"
-                        imageSource: gPage.recommendMode
-                                ? "asset:///icons/ic_list.png" : "asset:///icons/ic_star.png"
+                        title: "개념글"
+                        visible: ! gPage.recommendMode
+                        imageSource: "asset:///icons/ic_star.png"
                         ActionBar.placement: ActionBarPlacement.OnBar
                         onTriggered: {
-                            gPage.recommendMode = ! gPage.recommendMode
+                            gPage.recommendMode = true
+                            gPage.reload()
+                        }
+                    },
+                    ActionItem {
+                        title: "전체글"
+                        visible: gPage.recommendMode
+                        imageSource: "asset:///icons/ic_list.png"
+                        ActionBar.placement: ActionBarPlacement.OnBar
+                        onTriggered: {
+                            gPage.recommendMode = false
                             gPage.reload()
                         }
                     },

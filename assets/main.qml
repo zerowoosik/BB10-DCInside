@@ -1708,6 +1708,9 @@ NavigationPane {
                     if (msg.req && msg.req.seq !== expectSeq) {
                         return
                     }
+                    if (msg.dbg && msg.dbg.length > 0) {
+                        dcClient.writeDebugLog("SPLST " + msg.dbg)
+                    }
                     var posts = msg.posts || []
                     var append = msg.req && msg.req.append === 1
                     if (append) {
@@ -1758,6 +1761,7 @@ NavigationPane {
                             no: p.no,
                             title: p.title,
                             hasImage: p.hasImage === 1,
+                            recomm: p.recomm === 1,
                             nickIcon: p.nickType === "g" ? "◆" : (p.nickType === "h" ? "◇" : ""),
                             commentBadge: (p.comments && p.comments !== "0") ? p.comments : "",
                             meta: metaParts.join(" · ")
@@ -1927,8 +1931,14 @@ NavigationPane {
 
                                                 Label {
                                                     text: "■"
-                                                    visible: ListItemData.hasImage
-                                                    textStyle.color: Color.create("#ffb43a")
+                                                    // 개념글: 진한파랑(사진)/연한파랑(글).
+                                                    // 전체글: 노랑(사진)만.
+                                                    visible: ListItemData.recomm || ListItemData.hasImage
+                                                    textStyle.color: ListItemData.recomm
+                                                            ? (ListItemData.hasImage
+                                                                    ? Color.create("#2f6bff")
+                                                                    : Color.create("#9db4e8"))
+                                                            : Color.create("#ffb43a")
                                                     textStyle.base: SystemDefaults.TextStyles.SmallText
                                                 }
 

@@ -1681,6 +1681,7 @@ NavigationPane {
                     galleryId = id
                     galleryType = type
                     galleryName = name
+                    applyModeAction()
                     reload()
                 }
 
@@ -1768,29 +1769,39 @@ NavigationPane {
                     }
                 }
 
-                actions: [
-                    // 동적 imageSource는 액션바에서 아이콘 갱신이 안 되는 경우가
-                    // 있어, 정적 아이콘의 버튼 두 개를 visible로 전환한다.
+                // ActionItem은 visible/동적 imageSource가 액션바에서 안 먹히므로,
+                // 모드별 정적 아이콘 버튼을 addAction/removeAction으로 교체한다.
+                attachedObjects: [
                     ActionItem {
+                        id: bestAction
                         title: "개념글"
-                        visible: ! gPage.recommendMode
                         imageSource: "asset:///icons/ic_star.png"
-                        ActionBar.placement: ActionBarPlacement.OnBar
                         onTriggered: {
                             gPage.recommendMode = true
+                            gPage.applyModeAction()
                             gPage.reload()
                         }
                     },
                     ActionItem {
+                        id: allAction
                         title: "전체글"
-                        visible: gPage.recommendMode
                         imageSource: "asset:///icons/ic_list.png"
-                        ActionBar.placement: ActionBarPlacement.OnBar
                         onTriggered: {
                             gPage.recommendMode = false
+                            gPage.applyModeAction()
                             gPage.reload()
                         }
-                    },
+                    }
+                ]
+
+                function applyModeAction() {
+                    gPage.removeAction(bestAction)
+                    gPage.removeAction(allAction)
+                    gPage.addAction(recommendMode ? allAction : bestAction,
+                            ActionBarPlacement.OnBar)
+                }
+
+                actions: [
                     ActionItem {
                         title: "글쓰기"
                         imageSource: "asset:///icons/ic_write.png"

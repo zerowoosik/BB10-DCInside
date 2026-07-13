@@ -174,6 +174,12 @@ NavigationPane {
         return req.seq
     }
 
+    function requestPostDelete(id, no, pw) {
+        var req = { op: "postDel", seq: nextSeq(), id: id, no: no, pw: pw }
+        sendReq(req)
+        return req.seq
+    }
+
     function requestWritePost(fields) {
         var req = {
             op: "write", seq: nextSeq(),
@@ -273,6 +279,10 @@ NavigationPane {
             if (currentArticlePage !== null) {
                 currentArticlePage.onCommentDelResult(msg)
             }
+        } else if (msg.type === "postDelResult") {
+            if (currentArticlePage !== null) {
+                currentArticlePage.onPostDelResult(msg)
+            }
         } else if (msg.type === "writeResult") {
             if (currentWritePage !== null) {
                 currentWritePage.onWriteResult(msg)
@@ -287,6 +297,8 @@ NavigationPane {
                 currentSearchPage.onSearchError(msg.message)
             } else if ((op === "comment" || op === "commentDel") && currentArticlePage !== null) {
                 currentArticlePage.onCommentError(msg.message)
+            } else if (op === "postDel" && currentArticlePage !== null) {
+                currentArticlePage.onPostDelResult({ ok: false, message: msg.message })
             } else if (op === "write" && currentWritePage !== null) {
                 currentWritePage.onWriteResult({ ok: false, message: msg.message })
             }
@@ -2041,6 +2053,7 @@ NavigationPane {
                 property string lastPw: ""
                 property bool delBusy: false
                 property string delTargetNo: ""
+                property bool postDelBusy: false
                 property variant saveAllList: []
                 property int saveAllIndex: 0
                 property int saveAllOk: 0
@@ -2344,6 +2357,38 @@ NavigationPane {
                     }
                 }
 
+                function openPostDelete() {
+                    postDelPw.text = lastPw.length > 0 ? lastPw : dcClient.lastCommentPw()
+                    postDelStatus.text = ""
+                    postDelSheet.open()
+                }
+
+                function submitPostDelete() {
+                    if (postDelBusy) {
+                        return
+                    }
+                    if (postDelPw.text.length < 2) {
+                        postDelStatus.text = "비밀번호를 입력해 주세요"
+                        return
+                    }
+                    postDelBusy = true
+                    postDelStatus.text = "삭제 중…"
+                    nav.requestPostDelete(galleryId, postNo, postDelPw.text)
+                }
+
+                function onPostDelResult(msg) {
+                    postDelBusy = false
+                    if (msg.ok) {
+                        postDelSheet.close()
+                        if (nav.currentGalleryPage !== null) {
+                            nav.currentGalleryPage.reload()
+                        }
+                        nav.pop()
+                    } else {
+                        postDelStatus.text = msg.message || "글 삭제 실패 (비밀번호 확인)"
+                    }
+                }
+
                 actions: [
                     ActionItem {
                         title: "댓글쓰기"
@@ -2356,6 +2401,11 @@ NavigationPane {
                         imageSource: "asset:///icons/ic_save_all.png"
                         ActionBar.placement: ActionBarPlacement.OnBar
                         onTriggered: aPage.saveAllImages()
+                    },
+                    ActionItem {
+                        title: "글 삭제"
+                        imageSource: "asset:///icons/ic_trash.png"
+                        onTriggered: aPage.openPostDelete()
                     }
                 ]
 
@@ -2637,6 +2687,66 @@ NavigationPane {
                                     topMargin: 16
                                     horizontalAlignment: HorizontalAlignment.Fill
                                     onClicked: aPage.submitDelete()
+                                }
+                            }
+                        }
+                    },
+
+                    // 게시글 삭제 비밀번호 입력 시트
+                    Sheet {
+                        id: postDelSheet
+                        Page {
+                            titleBar: TitleBar {
+                                title: "게시글 삭제"
+                                dismissAction: ActionItem {
+                                    title: "취소"
+                                    onTriggered: postDelSheet.close()
+                                }
+                                acceptAction: ActionItem {
+                                    title: "삭제"
+                                    enabled: ! aPage.postDelBusy
+                                    onTriggered: aPage.submitPostDelete()
+                                }
+                            }
+                            Container {
+                                background: Color.create("#121216")
+                                horizontalAlignment: HorizontalAlignment.Fill
+                                verticalAlignment: VerticalAlignment.Fill
+                                leftPadding: 24
+                                rightPadding: 24
+                                topPadding: 24
+
+                                Label {
+                                    text: "글 작성 시 사용한 비밀번호를 입력하세요.\n삭제된 글은 복구할 수 없습니다."
+                                    multiline: true
+                                    textStyle.color: Color.create("#c8cdea")
+                                    textStyle.base: SystemDefaults.TextStyles.BodyText
+                                }
+
+                                TextField {
+                                    id: postDelPw
+                                    hintText: "비밀번호"
+                                    inputMode: TextFieldInputMode.Password
+                                    topMargin: 16
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                }
+
+                                Label {
+                                    id: postDelStatus
+                                    visible: text.length > 0
+                                    multiline: true
+                                    topMargin: 12
+                                    textStyle.color: Color.create("#ffb43a")
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                }
+
+                                Button {
+                                    text: aPage.postDelBusy ? "삭제 중…" : "게시글 삭제"
+                                    color: Color.create("#b33a3a")
+                                    enabled: ! aPage.postDelBusy
+                                    topMargin: 16
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    onClicked: aPage.submitPostDelete()
                                 }
                             }
                         }

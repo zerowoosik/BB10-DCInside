@@ -327,21 +327,28 @@ function __dcAgentMain() {
         return m ? m[1] : null;
     }
 
-    // 구형 엔진의 DOM 파싱이 큰 글쓰기 폼의 히든 필드를 누락하는 경우가 있어
+    // 구형 엔진의 DOM 파싱이 큰 폼의 히든 필드를 누락하는 경우가 있어
     // 원문 HTML을 정규식으로 훑어 input/textarea/select를 모두 모은다.
-    function collectForm(html) {
+    function collectForm(html, formId) {
+        formId = formId || "writeForm";
         // form action
-        var formTag = /<form\b[^>]*id\s*=\s*["']writeForm["'][^>]*>/i.exec(html || "");
+        var formTag = new RegExp('<form\\b[^>]*id\\s*=\\s*["\']'
+                + formId + '["\'][^>]*>', "i").exec(html || "");
         if (!formTag) {
             return null;
         }
         var action = attrOf(formTag[0], "action") || "";
         var info = { action: action, fields: {} };
 
+        // 폼 내부 HTML만 스캔 (페이지의 다른 input 혼입 방지).
+        var startIdx = formTag.index + formTag[0].length;
+        var endIdx = html.indexOf("</form>", startIdx);
+        var scope = endIdx >= 0 ? html.substring(startIdx, endIdx) : html.substring(startIdx);
+
         // input 태그 전부
         var inputRe = /<input\b[^>]*>/gi;
         var m;
-        while ((m = inputRe.exec(html)) !== null) {
+        while ((m = inputRe.exec(scope)) !== null) {
             var tag = m[0];
             var name = attrOf(tag, "name");
             if (!name) {
@@ -362,7 +369,7 @@ function __dcAgentMain() {
 
         // textarea (값은 태그 사이 내용 — 우리가 memo 등으로 덮어씀)
         var taRe = /<textarea\b([^>]*)>([\s\S]*?)<\/textarea>/gi;
-        while ((m = taRe.exec(html)) !== null) {
+        while ((m = taRe.exec(scope)) !== null) {
             var tn = attrOf("<x " + m[1] + ">", "name");
             if (tn && !(tn in info.fields)) {
                 info.fields[tn] = m[2] || "";
@@ -371,7 +378,7 @@ function __dcAgentMain() {
 
         // select (선택된 option 값)
         var selRe = /<select\b([^>]*)>([\s\S]*?)<\/select>/gi;
-        while ((m = selRe.exec(html)) !== null) {
+        while ((m = selRe.exec(scope)) !== null) {
             var sn = attrOf("<x " + m[1] + ">", "name");
             if (!sn || (sn in info.fields)) {
                 continue;
@@ -757,6 +764,44 @@ function __dcAgentMain() {
                     } else {
                         send({ type: "commentDelResult", req: req, ok: false,
                                message: out.cause || "삭제 실패 (비밀번호 확인)" });
+                    }
+                });
+            });
+        });
+    }
+
+    // 게시글 삭제 (게스트 글, 비밀번호). confirmpw 페이지의 board_pw_form을
+    // 파싱 → /ajax/access(board_Del) → /del/board (con_key + board_pw).
+    function doPostDelete(req) {
+        var cpPath = "/confirmpw/board/" + enc(req.id) + "/" + enc(req.no) + "/?mode=del";
+        setReferer(cpPath);
+        httpGet(cpPath, req, function (html) {
+            var tk = parsePostTokens(html);
+            var form = collectForm(html, "board_pw_form");
+            var f = (form && form.fields) ? form.fields : {};
+            f.board_pw = req.pw;
+            if (!("id" in f)) { f.id = req.id; }
+            if (!("no" in f)) { f.no = req.no; }
+            if (!("mode" in f)) { f.mode = "del"; }
+            httpPost("/ajax/access", "token_verify=board_Del", {}, req, function (accRes) {
+                var acc;
+                try { acc = JSON.parse(accRes); } catch (e) { acc = {}; }
+                var body = "";
+                for (var k in f) {
+                    if (f.hasOwnProperty(k)) {
+                        body += (body ? "&" : "") + enc(k) + "=" + enc(f[k]);
+                    }
+                }
+                body += "&con_key=" + enc(acc.Block_key || "");
+                httpPost("/del/board", body, { "X-CSRF-TOKEN": tk.csrf }, req, function (delRes) {
+                    var out;
+                    try { out = JSON.parse(delRes); } catch (e) { out = {}; }
+                    if (out.result == 1 || out.result === true || out.result === "true") {
+                        send({ type: "postDelResult", req: req, ok: true });
+                    } else {
+                        send({ type: "postDelResult", req: req, ok: false,
+                               message: (out.cause || "삭제 실패 (비밀번호 확인)")
+                                       + " [" + (delRes || "").substring(0, 80) + "]" });
                     }
                 });
             });
@@ -1205,6 +1250,8 @@ function __dcAgentMain() {
                     doCommentWrite(req);
                 } else if (req.op === "commentDel") {
                     doCommentDelete(req);
+                } else if (req.op === "postDel") {
+                    doPostDelete(req);
                 } else if (req.op === "write") {
                     doWritePost(req);
                 } else {

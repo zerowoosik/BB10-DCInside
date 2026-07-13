@@ -277,6 +277,22 @@ QString DcClient::imageExtension(const QByteArray &bytes) const
     return ".jpg";
 }
 
+void DcClient::writeDebugLog(const QString &text)
+{
+    const QString dir = "/accounts/1000/shared/misc/DCInside";
+    if (!QDir(dir).exists()) {
+        QDir().mkpath(dir);
+    }
+    QFile f(dir + "/dcinside_debug.log");
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        return;
+    }
+    const QString line = QDateTime::currentDateTime().toString("MM-dd hh:mm:ss")
+            + "  " + text + "\n";
+    f.write(line.toUtf8());
+    f.close();
+}
+
 QVariantMap DcClient::readUploadImage(const QString &path)
 {
     QVariantMap out;

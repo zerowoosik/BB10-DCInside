@@ -1324,6 +1324,8 @@ NavigationPane {
                     if (msg.req && msg.req.seq !== expectSeq) {
                         return
                     }
+                    dcClient.writeDebugLog("WRITE " + (msg.ok ? "OK" : "FAIL")
+                            + " url=" + (msg.url || "") + " :: " + (msg.message || ""))
                     busy = false
                     if (msg.ok) {
                         wpStatus.text = "등록 완료"
@@ -1805,10 +1807,10 @@ NavigationPane {
                         if (p.date) {
                             metaParts.push(p.date)
                         }
-                        if (p.views) {
+                        if (p.views !== "") {
                             metaParts.push("조회 " + p.views)
                         }
-                        if (p.recommend && p.recommend !== "0") {
+                        if (p.recommend !== "") {
                             metaParts.push("추천 " + p.recommend)
                         }
                         gPostModel.append({

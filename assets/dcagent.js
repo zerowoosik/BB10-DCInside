@@ -896,7 +896,9 @@ function __dcAgentMain() {
                 } else if (gt.indexOf("추천") >= 0) {
                     gRec = digits(gt);
                 } else if (whenIdx < 0
-                        && /(\d{1,2}:\d{2})|(\d{2,4}[.\-]\d{1,2})/.test(gt)) {
+                        && /^(\d{1,2}:\d{2}|\d{2,4}[.\-]\d{1,2}([.\-]\d{1,2})?)$/.test(gt)) {
+                    // 시간(HH:MM) 또는 날짜(YY.MM.DD 등)가 항목 전체와 일치할 때만.
+                    // (닉네임의 IP "221.147"이 걸리지 않도록 앵커)
                     gWhen = gt;
                     whenIdx = gi;
                 }

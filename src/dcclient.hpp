@@ -40,6 +40,8 @@ public:
     // 글쓰기 사진 첨부용: 파일을 읽어 base64 + mime + 크기를 돌려준다.
     // (mupload 업로드는 브리지 WebView의 XHR이 수행 — 여기선 바이트만 넘김)
     Q_INVOKABLE QVariantMap readUploadImage(const QString &path);
+    // 진단 로그를 공유 폴더 파일에 추가 (기기에서 PC로 회수용)
+    Q_INVOKABLE void writeDebugLog(const QString &text);
 
 signals:
     void loadingChanged(bool loading);

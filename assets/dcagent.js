@@ -579,19 +579,6 @@ function __dcAgentMain() {
             }
         }
         lastWriteFields = fnames.join(",");
-        // 진단: 실제로 실린 필드 값(길면 절단)을 로그로 남긴다.
-        var dumpParts = [];
-        for (var dk in fields) {
-            if (fields.hasOwnProperty(dk)) {
-                var dv = fields[dk] == null ? "" : ("" + fields[dk]);
-                if (dv.length > 50) {
-                    dv = dv.substring(0, 50) + "…";
-                }
-                dumpParts.push(dk + "=" + dv);
-            }
-        }
-        send({ type: "writeDebug", req: req, text: "SUBMIT " + action
-                + " || " + dumpParts.join(" | ") });
         host.appendChild(form);
 
         send({ type: "writeProgress", req: req, message: "등록 전송 중…" });

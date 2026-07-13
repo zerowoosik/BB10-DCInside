@@ -1,5 +1,4 @@
 import bb.cascades 1.4
-import bb.cascades.pickers 1.0
 import QtQuick 1.0
 import "dcagent.js" as Agent
 
@@ -389,6 +388,17 @@ NavigationPane {
         var page = webPageDef.createObject()
         nav.push(page)
         page.start(url, title, refreshKind)
+    }
+
+    // 사진 글은 서버가 네이티브 제출 본문을 이스케이프하므로, 실제 dcinside
+    // 웹 글쓰기 페이지를 제목/닉/비번/내용 자동 채움으로 열어 사진만 거기서
+    // 추가·등록하게 한다.
+    function openWritePrefill(galleryId, galleryName, subject, nick, pw, bodyHtml) {
+        var page = webPageDef.createObject()
+        nav.push(page)
+        page.start("https://m.dcinside.com/write/" + galleryId,
+                galleryName + " · 사진 글쓰기", "gallery",
+                { subject: subject, nick: nick, pw: pw, body: bodyHtml })
     }
 
     function openWritePost(galleryId, galleryName) {
@@ -1154,12 +1164,41 @@ NavigationPane {
                 property string refreshKind: ""
                 property string pageTitle: ""
                 property bool wLoading: true
+                property variant prefill: null   // {subject,nick,pw,body}
+                property bool prefilled: false
 
-                function start(url, title, kind) {
+                function start(url, title, kind, pf) {
                     pageTitle = title
                     refreshKind = kind
+                    prefill = pf || null
+                    prefilled = false
                     wView.settings.userAgent = nav.mobileUserAgent
                     wView.url = url
+                }
+
+                attachedObjects: [
+                    Timer {
+                        id: wPrefillTimer
+                        interval: 1500
+                        repeat: false
+                        onTriggered: wPage.doPrefill()
+                    }
+                ]
+
+                function doPrefill() {
+                    if (prefilled || prefill === null) {
+                        return
+                    }
+                    prefilled = true
+                    var pf = prefill
+                    var js = "(function(){try{"
+                            + "var s=document.getElementById('subject');if(s)s.value=" + JSON.stringify(pf.subject) + ";"
+                            + "var n=document.getElementById('name');if(n)n.value=" + JSON.stringify(pf.nick) + ";"
+                            + "var p=document.getElementById('password');if(p)p.value=" + JSON.stringify(pf.pw) + ";"
+                            + "try{if(window.jQuery&&jQuery('#textbox').summernote)jQuery('#textbox').summernote('code'," + JSON.stringify(pf.body) + ");}catch(e){}"
+                            + "var m=document.getElementById('memo');if(m&&!m.value)m.value=" + JSON.stringify(pf.body) + ";"
+                            + "}catch(e){}})();"
+                    wView.evaluateJavaScript(js)
                 }
 
                 Container {
@@ -1207,6 +1246,11 @@ NavigationPane {
                                     if (loadRequest.status === WebLoadStatus.Succeeded
                                             || loadRequest.status === WebLoadStatus.Failed) {
                                         wPage.wLoading = false
+                                        if (loadRequest.status === WebLoadStatus.Succeeded
+                                                && wPage.prefill !== null && ! wPage.prefilled) {
+                                            // 에디터(summernote) 초기화 여유를 두고 채운다
+                                            wPrefillTimer.start()
+                                        }
                                     } else {
                                         wPage.wLoading = true
                                     }
@@ -1245,7 +1289,6 @@ NavigationPane {
                 property string pageKind: "writePost"
                 property string galleryId: ""
                 property string galleryName: ""
-                property variant photos: []          // {b64,mime,name,path}
                 property bool busy: false
                 property int expectSeq: -1
                 property bool captchaVisible: false
@@ -1259,29 +1302,29 @@ NavigationPane {
                     wpPw.text = dcClient.lastCommentPw()
                 }
 
-                function addPhoto(path) {
-                    var d = dcClient.readUploadImage(path)
-                    if (! d.ok) {
-                        wpStatus.text = "사진을 읽지 못했습니다: " + (d.error || "")
-                        return
+                function bodyHtml() {
+                    var lines = wpBody.text.split(/\r\n|\r|\n/)
+                    var h = ""
+                    for (var i = 0; i < lines.length; i++) {
+                        var ln = lines[i].replace(/&/g, "&amp;")
+                                .replace(/</g, "&lt;").replace(/>/g, "&gt;")
+                        h += "<p>" + (ln.length > 0 ? ln : "<br>") + "</p>"
                     }
-                    if (d.size > 100 * 1024 * 1024) {
-                        wpStatus.text = "사진이 너무 큽니다 (100MB 초과)"
-                        return
-                    }
-                    var arr = photos
-                    arr.push({ b64: d.b64, mime: d.mime, name: d.name, path: path })
-                    photos = arr
-                    var thumb = wpThumbDef.createObject()
-                    thumb.imageSource = path.indexOf("file://") === 0 ? path : "file://" + path
-                    wpThumbStrip.add(thumb)
-                    wpStatus.text = photos.length + "장 첨부됨"
+                    return h
                 }
 
-                function clearPhotos() {
-                    photos = []
-                    wpThumbStrip.removeAll()
-                    wpStatus.text = ""
+                // 사진 글 = 웹 글쓰기(자동 채움)로. 최소 입력만 검증.
+                function openPhotoWrite() {
+                    var subject = wpTitle.text.replace(/^\s+|\s+$/g, "")
+                    var nick = wpNick.text.replace(/^\s+|\s+$/g, "")
+                    if (nick.length > 0) {
+                        dcClient.saveCommentNick(nick)
+                    }
+                    if (wpPw.text.length > 0) {
+                        dcClient.saveCommentPw(wpPw.text)
+                    }
+                    nav.openWritePrefill(galleryId, galleryName, subject, nick,
+                            wpPw.text, bodyHtml())
                 }
 
                 function submit() {
@@ -1296,8 +1339,8 @@ NavigationPane {
                         wpStatus.text = "제목을 입력해 주세요"
                         return
                     }
-                    if (memo.replace(/^\s+|\s+$/g, "").length === 0 && photos.length === 0) {
-                        wpStatus.text = "내용을 입력하거나 사진을 첨부해 주세요"
+                    if (memo.replace(/^\s+|\s+$/g, "").length === 0) {
+                        wpStatus.text = "내용을 입력해 주세요 (사진은 아래 웹 글쓰기 버튼)"
                         return
                     }
                     if (nick.length === 0) {
@@ -1314,7 +1357,7 @@ NavigationPane {
                     dcClient.saveCommentPw(pw)
                     expectSeq = nav.requestWritePost({
                         id: galleryId, subject: subject, memo: memo,
-                        nick: nick, pw: pw, images: photos,
+                        nick: nick, pw: pw, images: [],
                         captchaCode: captchaVisible ? wpCaptcha.text : "",
                         ranCode: captchaVisible ? captchaRan : ""
                     })
@@ -1373,29 +1416,6 @@ NavigationPane {
                         onTriggered: wpPage.submit()
                     }
                 }
-
-                attachedObjects: [
-                    FilePicker {
-                        id: wpPicker
-                        type: FileType.Picture
-                        title: "사진 선택"
-                        mode: FilePickerMode.PickerMultiple
-                        onFileSelected: {
-                            for (var i = 0; i < selectedFiles.length; i++) {
-                                wpPage.addPhoto(selectedFiles[i])
-                            }
-                        }
-                    },
-                    ComponentDefinition {
-                        id: wpThumbDef
-                        ImageView {
-                            preferredWidth: 150
-                            preferredHeight: 150
-                            rightMargin: 8
-                            scalingMethod: ScalingMethod.AspectFill
-                        }
-                    }
-                ]
 
                 ScrollView {
                     horizontalAlignment: HorizontalAlignment.Fill
@@ -1460,34 +1480,21 @@ NavigationPane {
                             horizontalAlignment: HorizontalAlignment.Fill
                         }
 
-                        Container {
-                            horizontalAlignment: HorizontalAlignment.Fill
+                        Button {
+                            text: "📷 사진 넣어 글쓰기 (웹)"
                             topMargin: 12
-                            layout: StackLayout {
-                                orientation: LayoutOrientation.LeftToRight
-                            }
-
-                            Button {
-                                text: "사진 추가"
-                                color: Color.create("#4a5bc4")
-                                onClicked: wpPicker.open()
-                            }
-
-                            Button {
-                                text: "사진 비우기"
-                                leftMargin: 8
-                                visible: wpPage.photos.length > 0
-                                onClicked: wpPage.clearPhotos()
-                            }
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            onClicked: wpPage.openPhotoWrite()
                         }
 
-                        Container {
-                            id: wpThumbStrip
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            topMargin: 10
-                            layout: StackLayout {
-                                orientation: LayoutOrientation.LeftToRight
-                            }
+                        Label {
+                            text: "사진 첨부는 dcinside 제약으로 웹 글쓰기에서만 됩니다. "
+                                    + "위 버튼을 누르면 제목·닉·비번·내용이 자동 입력된 "
+                                    + "웹 글쓰기 화면이 열립니다 — 거기서 사진만 추가해 등록하세요."
+                            topMargin: 6
+                            multiline: true
+                            textStyle.color: Color.create("#6b6b74")
+                            textStyle.base: SystemDefaults.TextStyles.SmallText
                         }
 
                         // captcha (코드 갤러리에서만)

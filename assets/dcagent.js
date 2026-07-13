@@ -17,6 +17,7 @@ function __dcAgentMain() {
 
     var outbox = [];
     var searchSeq = 0;
+    var lastWriteFields = "";   // 진단: 마지막 글 제출에 실린 필드명들
 
     function send(obj) {
         try {
@@ -524,8 +525,10 @@ function __dcAgentMain() {
         form.target = "dc_write_iframe";
         try { form.acceptCharset = "UTF-8"; } catch (ce) {}
         form.style.display = "none";
+        var fnames = [];
         for (var key in fields) {
             if (fields.hasOwnProperty(key)) {
+                fnames.push(key);
                 var inp = document.createElement("input");
                 inp.type = "hidden";
                 inp.name = key;
@@ -533,6 +536,7 @@ function __dcAgentMain() {
                 form.appendChild(inp);
             }
         }
+        lastWriteFields = fnames.join(",");
         host.appendChild(form);
 
         send({ type: "writeProgress", req: req, message: "등록 전송 중…" });
@@ -615,7 +619,7 @@ function __dcAgentMain() {
             send({ type: "writeResult", req: req, ok: false,
                    url: url,
                    message: "글은 올라갔으나 이미지 미변환 esc=" + esc + " rawM=" + rawM
-                           + " [" + snip + "]" });
+                           + " fields=[" + lastWriteFields + "] [" + snip + "]" });
         });
     }
 
@@ -836,6 +840,13 @@ function __dcAgentMain() {
                 nickType = "h";
             } else if (nickClass.indexOf("gonick") >= 0) {
                 nickType = "g";
+            }
+            if (!posts._dbg) {
+                var dbgParts = [];
+                for (var gi = 0; gi < info.length; gi++) {
+                    dbgParts.push(gi + '="' + trimText(info[gi].textContent) + '"');
+                }
+                posts._dbg = "ginfo[" + info.length + "] " + dbgParts.join(" ");
             }
             posts.push({
                 no: no,
@@ -1115,7 +1126,8 @@ function __dcAgentMain() {
                             "?page=" + (req.page || 1) +
                             (req.recommend ? "&recommend=1" : "");
                     httpGet(url, req, function (html) {
-                        send({ type: "list", req: req, posts: parseList(html) });
+                        var pl = parseList(html);
+                        send({ type: "list", req: req, posts: pl, dbg: pl._dbg || "" });
                     });
                 } else if (req.op === "article") {
                     httpGet("/board/" + encodeURIComponent(req.id) + "/" +

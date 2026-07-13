@@ -830,15 +830,8 @@ function __dcAgentMain() {
             } else if (info.length > 0) {
                 gWriter = trimText(info[0].textContent);
             }
-            // 이미지 표시: 전체글은 .sp-lst-img, 개념글은 마크업이 다를 수 있어
-            // 넓게 감지 — 아이콘 span 계열 또는 li 내 이미지 아이콘 흔적.
-            var hasImg = q(li, ".sp-lst-img") ? 1 : 0;
-            if (!hasImg) {
-                var ih = li.innerHTML || "";
-                if (/sp-lst-img|sp-img|ico-img|list-img|>이미지</i.test(ih)) {
-                    hasImg = 1;
-                }
-            }
+            // 사진 첨부 표시: 모든 항목에 <span class="sp-lst sp-lst-XXX">가
+            // 있고 img=사진글, txt=텍스트글. sp-lst-img 클래스만 정확히 잡는다.
             posts.push({
                 no: no,
                 title: title,
@@ -847,18 +840,9 @@ function __dcAgentMain() {
                 views: gViews,
                 recommend: gRec,
                 comments: digits(txt(li, ".rt .ct")),
-                hasImage: hasImg,
+                hasImage: q(li, ".sp-lst-img") ? 1 : 0,
                 nickType: nickType
             });
-
-            // 진단(1회): 개념글 이미지 마크업 파악용으로 첫 이미지-후보 항목의
-            // 아이콘 영역을 남긴다.
-            if (!posts._dbg) {
-                var ih2 = (li.innerHTML || "").replace(/\s+/g, " ");
-                if (/img|sp-lst/i.test(ih2)) {
-                    posts._dbg = ih2.substring(0, 300);
-                }
-            }
         }
         return posts;
     }
@@ -1126,9 +1110,7 @@ function __dcAgentMain() {
                             "?page=" + (req.page || 1) +
                             (req.recommend ? "&recommend=1" : "");
                     httpGet(url, req, function (html) {
-                        var pl = parseList(html);
-                        send({ type: "list", req: req, posts: pl,
-                               dbg: (req.recommend ? "REC " : "ALL ") + (pl._dbg || "") });
+                        send({ type: "list", req: req, posts: parseList(html) });
                     });
                 } else if (req.op === "article") {
                     httpGet("/board/" + encodeURIComponent(req.id) + "/" +

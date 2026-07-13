@@ -1708,9 +1708,6 @@ NavigationPane {
                     if (msg.req && msg.req.seq !== expectSeq) {
                         return
                     }
-                    if (msg.dbg && msg.dbg.length > 0) {
-                        dcClient.writeDebugLog("LIST " + msg.dbg)
-                    }
                     var posts = msg.posts || []
                     var append = msg.req && msg.req.append === 1
                     if (append) {

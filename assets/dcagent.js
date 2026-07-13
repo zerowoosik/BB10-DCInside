@@ -17,7 +17,6 @@ function __dcAgentMain() {
 
     var outbox = [];
     var searchSeq = 0;
-    var lastWriteFields = "";   // 진단: 마지막 글 제출에 실린 필드명들
 
     function send(obj) {
         try {
@@ -242,83 +241,12 @@ function __dcAgentMain() {
         });
     }
 
-    // ---- 게시글 작성 (제목/내용/사진) ----
-    // 실제 모바일 write.min.js 흐름을 재현: 사진은 mupload로 업로드해 URL을
-    // 본문에 넣고, /ajax/access(dc_check2) → /ajax/w_filter → writeForm 폼을
-    // XHR POST로 제출한다. writeForm의 hidden 필드는 DOM으로 통째로 읽어
-    // 그대로 실어 보내고 동적 값만 덮어쓴다.
+    // ---- 게시글 작성 (제목/내용) ----
+    // /write/<id> 폼 파싱 → /ajax/access(dc_check2) → /ajax/w_filter →
+    // 숨긴 iframe에 진짜 <form> navigation 제출(write_new.php는 크로스오리진).
     function htmlEscape(s) {
         return (s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
                 .replace(/>/g, "&gt;");
-    }
-
-    function dcimgHost(gallId) {
-        var o = (gallId || "").replace("mi$", "").replace("pr$", "");
-        if (/^[0-9a-fA-F]/.test(o)) {
-            return "https://dcimg6.dcinside.co.kr/";
-        }
-        if (/^[g-mG-M]/.test(o)) {
-            return "https://dcimg7.dcinside.co.kr/";
-        }
-        return "https://dcimg8.dcinside.co.kr/";
-    }
-
-    function b64ToBlob(b64, mime) {
-        var bin = atob(b64);
-        var len = bin.length;
-        var arr = new Uint8Array(len);
-        for (var i = 0; i < len; i++) {
-            arr[i] = bin.charCodeAt(i);
-        }
-        return new Blob([arr], { type: mime || "image/jpeg" });
-    }
-
-    // 이미지 하나를 mupload에 올려 viewimageM URL을 콜백으로 돌려준다.
-    function uploadImage(gallId, img, onDone, onErr) {
-        var fd = new FormData();
-        fd.append("id", gallId);
-        try {
-            fd.append("upload[]", b64ToBlob(img.b64, img.mime), img.name || "photo.jpg");
-        } catch (e) {
-            onErr("이미지 변환 실패: " + e);
-            return;
-        }
-        var xhr = new XMLHttpRequest();
-        var done = false;
-        try {
-            xhr.open("POST", "https://mupload.dcinside.com/upload_img.php", true);
-            xhr.onreadystatechange = function () {
-                if (xhr.readyState !== 4 || done) {
-                    return;
-                }
-                done = true;
-                if (xhr.status < 200 || xhr.status >= 400) {
-                    onErr("업로드 HTTP " + xhr.status);
-                    return;
-                }
-                var r;
-                try { r = JSON.parse(xhr.responseText); } catch (e) { r = {}; }
-                if (r.result == 1 && r.thumb && r.thumb.length > 0) {
-                    // raw 이미지 번호(no) 배열을 넘긴다 — 본문 img src 구성용.
-                    onDone(r.thumb);
-                } else {
-                    onErr((r.msg || "업로드 실패") + " [" + (xhr.responseText || "").substring(0, 80) + "]");
-                }
-            };
-            xhr.send(fd);
-        } catch (e) {
-            if (!done) {
-                done = true;
-                onErr("업로드 요청 실패: " + e);
-            }
-        }
-        window.setTimeout(function () {
-            if (!done) {
-                done = true;
-                try { xhr.abort(); } catch (e2) {}
-                onErr("업로드 시간 초과");
-            }
-        }, 45000);
     }
 
     function attrOf(tag, attr) {
@@ -461,11 +389,10 @@ function __dcAgentMain() {
         return { url: url.replace(/&amp;/g, "&"), ran: ran };
     }
 
-    function submitWrite(req, html, imgNos) {
+    function submitWrite(req, html) {
         var tk = parsePostTokens(html);
         var form = collectForm(html);
         if (!form || !form.action) {
-            // 진단: 폼을 못 찾으면 왜 그런지 원문 단서를 올린다.
             var hasForm = (html || "").indexOf("writeForm") >= 0;
             var snip = (html || "").replace(/\s+/g, " ").substring(0, 160);
             fail(req, "글쓰기 폼 없음 (writeForm발견=" + hasForm
@@ -483,14 +410,9 @@ function __dcAgentMain() {
                 return;
             }
         }
-        // 본문 HTML: summernote 에디터 출력과 동일한 <p> 블록 구조로 구성한다.
-        // (서버가 에디터 콘텐츠로 인식해야 이미지를 이스케이프하지 않고 변환)
-        // 이미지 먼저(각 <p>), 그 다음 텍스트 줄들(각 <p>).
-        var imgHost = dcimgHost(req.id);
+        // 본문 HTML: 텍스트 줄마다 <p> 블록. (사진 첨부는 서버가 비-에디터
+        // 콘텐츠를 이스케이프해서 네이티브 불가 — 텍스트 전용)
         var memo = "";
-        for (var k = 0; k < imgNos.length; k++) {
-            memo += '<p><img src="' + imgHost + 'viewimageM.php?no=' + imgNos[k] + '"></p>';
-        }
         var lines = (req.memo || "").split(/\r\n|\r|\n/);
         for (var li2 = 0; li2 < lines.length; li2++) {
             var ln = htmlEscape(lines[li2]);
@@ -568,16 +490,20 @@ function __dcAgentMain() {
             ifr.style.display = "none";
             host.appendChild(ifr);
         }
-        var form = document.createElement("form");
+        // 이전 제출 폼이 DOM에 남지 않도록 재사용(누적 방지).
+        var form = document.getElementById("dc_write_form");
+        if (form) {
+            form.parentNode.removeChild(form);
+        }
+        form = document.createElement("form");
+        form.id = "dc_write_form";
         form.method = "POST";
         form.action = action;
         form.target = "dc_write_iframe";
         try { form.acceptCharset = "UTF-8"; } catch (ce) {}
         form.style.display = "none";
-        var fnames = [];
         for (var key in fields) {
             if (fields.hasOwnProperty(key)) {
-                fnames.push(key);
                 var inp = document.createElement("input");
                 inp.type = "hidden";
                 inp.name = key;
@@ -585,7 +511,6 @@ function __dcAgentMain() {
                 form.appendChild(inp);
             }
         }
-        lastWriteFields = fnames.join(",");
         host.appendChild(form);
 
         send({ type: "writeProgress", req: req, message: "등록 전송 중…" });
@@ -618,7 +543,8 @@ function __dcAgentMain() {
             settled = true;
             var m = /\/board\/[^\/?#"']+\/([0-9]+)/.exec(url);
             if (m) {
-                writeSuccess(req, m[1]);
+                send({ type: "writeResult", req: req, ok: true,
+                       url: "/board/" + req.id + "/" + m[1] });
             } else if (readable) {
                 // same-origin인데 글이 아님 = 서버가 에러/알림 페이지를 준 것
                 send({ type: "writeResult", req: req, ok: false,
@@ -645,37 +571,6 @@ function __dcAgentMain() {
         }, 12000);
     }
 
-    // 등록 성공. 이미지 글이면 실제 글을 받아 이미지가 변환됐는지 진단한다.
-    function writeSuccess(req, no) {
-        var url = "/board/" + req.id + "/" + no;
-        if (!req.images || req.images.length === 0) {
-            send({ type: "writeResult", req: req, ok: true, url: url });
-            return;
-        }
-        httpGet(url, req, function (html) {
-            // 본문 영역(.thum-txtin)만 검사 — 광고/아이콘 이미지 오탐 방지.
-            var bx = /class="[^"]*thum-txtin[^"]*"[\s\S]{0,4000}/i.exec(html);
-            var body = bx ? bx[0] : html;
-            var rawM = /viewimageM\.php/i.test(body);
-            var esc = /&lt;img/i.test(body);
-            var conv = ! rawM && ! esc
-                    && (/viewimage\.php\?/i.test(body) || /data-fileno/i.test(body));
-            if (conv) {
-                send({ type: "writeResult", req: req, ok: true, url: url });
-                return;
-            }
-            // 이미지가 변환 안 됨 — 저장된 마크업을 그대로 올려 원인 파악.
-            var m = /(&lt;img[\s\S]{0,120})/i.exec(body)
-                    || /(<img[^>]{0,160}>)/i.exec(body)
-                    || /thum-txtin[\s\S]{0,200}/i.exec(body);
-            var snip = m ? m[0].replace(/\s+/g, " ").substring(0, 200) : "(img 못찾음)";
-            send({ type: "writeResult", req: req, ok: false,
-                   url: url,
-                   message: "글은 올라갔으나 이미지 미변환 esc=" + esc + " rawM=" + rawM
-                           + " fields=[" + lastWriteFields + "] [" + snip + "]" });
-        });
-    }
-
     // 목록을 받아 방금 쓴 제목이 상단에 있으면 성공으로 판정한다.
     function verifyWrite(req, attempt, diag) {
         send({ type: "writeProgress", req: req, message: "등록 확인 중…" });
@@ -693,7 +588,8 @@ function __dcAgentMain() {
                 }
             }
             if (found) {
-                writeSuccess(req, found.no);
+                send({ type: "writeResult", req: req, ok: true,
+                       url: "/board/" + req.id + "/" + found.no });
             } else if (attempt < 2) {
                 window.setTimeout(function () { verifyWrite(req, attempt + 1, diag); }, 1500);
             } else {
@@ -706,33 +602,8 @@ function __dcAgentMain() {
     function doWritePost(req) {
         var writePath = "/write/" + enc(req.id);
         setReferer(writePath);
-        wx("GET", writePath, null, {}, req, "글쓰기페이지", function (html, st, furl) {
-            var imgs = req.images || [];
-            if (imgs.length === 0) {
-                submitWrite(req, html, []);
-                return;
-            }
-            // 사진들을 순서대로 업로드 (raw 이미지 no 수집)
-            var imgNos = [];
-            var idx = 0;
-            function next() {
-                if (idx >= imgs.length) {
-                    submitWrite(req, html, imgNos);
-                    return;
-                }
-                var cur = imgs[idx];
-                send({ type: "writeProgress", req: req,
-                       message: "사진 업로드 " + (idx + 1) + " / " + imgs.length });
-                uploadImage(req.id, cur, function (u) {
-                    for (var i = 0; i < u.length; i++) { imgNos.push(u[i]); }
-                    idx++;
-                    next();
-                }, function (err) {
-                    send({ type: "writeResult", req: req, ok: false,
-                           message: "사진 업로드 실패: " + err });
-                });
-            }
-            next();
+        wx("GET", writePath, null, {}, req, "글쓰기페이지", function (html) {
+            submitWrite(req, html);
         });
     }
 
@@ -1202,9 +1073,9 @@ function __dcAgentMain() {
             cleanup();
         };
 
-        var enc = encodeURIComponent(req.keyword).replace(/%/g, ".");
+        var kw = encodeURIComponent(req.keyword).replace(/%/g, ".");
         script.src = "https://search.dcinside.com/autocomplete?callback=" + cbName +
-                "&q=gallery&t=" + (new Date()).getTime() + "&k=" + enc;
+                "&q=gallery&t=" + (new Date()).getTime() + "&k=" + kw;
         script.onerror = function () {
             if (!cleaned) {
                 fail(req, "검색 요청 실패");

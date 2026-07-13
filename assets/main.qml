@@ -184,7 +184,7 @@ NavigationPane {
         var req = {
             op: "write", seq: nextSeq(),
             id: fields.id, subject: fields.subject, memo: fields.memo,
-            nick: fields.nick, pw: fields.pw, images: fields.images || [],
+            nick: fields.nick, pw: fields.pw,
             captchaCode: fields.captchaCode || "", ranCode: fields.ranCode || ""
         }
         sendReq(req)
@@ -252,10 +252,6 @@ NavigationPane {
             if (currentWritePage !== null) {
                 currentWritePage.onWriteProgress(msg)
             }
-            return
-        }
-        if (msg.type === "writeDebug") {
-            dcClient.writeDebugLog(msg.text || "")
             return
         }
         pendingCount = Math.max(0, pendingCount - 1)
@@ -1299,7 +1295,7 @@ NavigationPane {
                     dcClient.saveCommentPw(pw)
                     expectSeq = nav.requestWritePost({
                         id: galleryId, subject: subject, memo: memo,
-                        nick: nick, pw: pw, images: [],
+                        nick: nick, pw: pw,
                         captchaCode: captchaVisible ? wpCaptcha.text : "",
                         ranCode: captchaVisible ? captchaRan : ""
                     })

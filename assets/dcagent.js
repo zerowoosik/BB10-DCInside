@@ -476,17 +476,22 @@ function __dcAgentMain() {
                 return;
             }
         }
-        // 본문 HTML: 이미지(항상 맨 위) + 텍스트.
-        // 사진은 summernote insertImage와 동일하게 임시 URL(viewimageM.php?no=)
-        // <img>만 넣으면 제출 시 서버가 영구 이미지로 변환한다 (iData는 디시콘/
-        // 유튜브/투표 전용 — 사진에 넣으면 오히려 등록이 거부된다).
+        // 본문 HTML: summernote 에디터 출력과 동일한 <p> 블록 구조로 구성한다.
+        // (서버가 에디터 콘텐츠로 인식해야 이미지를 이스케이프하지 않고 변환)
+        // 이미지 먼저(각 <p>), 그 다음 텍스트 줄들(각 <p>).
         var imgHost = dcimgHost(req.id);
-        var imgHtml = "";
+        var memo = "";
         for (var k = 0; k < imgNos.length; k++) {
-            imgHtml += '<img src="' + imgHost + 'viewimageM.php?no=' + imgNos[k] + '"><br>';
+            memo += '<p><img src="' + imgHost + 'viewimageM.php?no=' + imgNos[k] + '"></p>';
         }
-        var textHtml = htmlEscape(req.memo).replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
-        var memo = imgHtml + textHtml;
+        var lines = (req.memo || "").split(/\r\n|\r|\n/);
+        for (var li2 = 0; li2 < lines.length; li2++) {
+            var ln = htmlEscape(lines[li2]);
+            memo += "<p>" + (ln.length > 0 ? ln : "<br>") + "</p>";
+        }
+        if (memo === "") {
+            memo = "<p><br></p>";
+        }
 
         // writeForm 필드 전체 + 동적 값 덮어쓰기
         var f = form.fields;
@@ -574,6 +579,19 @@ function __dcAgentMain() {
             }
         }
         lastWriteFields = fnames.join(",");
+        // 진단: 실제로 실린 필드 값(길면 절단)을 로그로 남긴다.
+        var dumpParts = [];
+        for (var dk in fields) {
+            if (fields.hasOwnProperty(dk)) {
+                var dv = fields[dk] == null ? "" : ("" + fields[dk]);
+                if (dv.length > 50) {
+                    dv = dv.substring(0, 50) + "…";
+                }
+                dumpParts.push(dk + "=" + dv);
+            }
+        }
+        send({ type: "writeDebug", req: req, text: "SUBMIT " + action
+                + " || " + dumpParts.join(" | ") });
         host.appendChild(form);
 
         send({ type: "writeProgress", req: req, message: "등록 전송 중…" });

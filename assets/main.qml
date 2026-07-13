@@ -249,6 +249,10 @@ NavigationPane {
             }
             return
         }
+        if (msg.type === "writeDebug") {
+            dcClient.writeDebugLog(msg.text || "")
+            return
+        }
         pendingCount = Math.max(0, pendingCount - 1)
         if (msg.type === "list") {
             if (currentGalleryPage !== null) {

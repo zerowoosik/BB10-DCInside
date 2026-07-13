@@ -767,7 +767,6 @@ function __dcAgentMain() {
         var doc = parseDoc(html);
         var items = qa(doc, ".gall-detail-lst > li");
         var posts = [];
-        posts._spSet = {};
         var seen = {};
         var i, li, cls, link, href, m, no, title, info;
         for (i = 0; i < items.length; i++) {
@@ -832,12 +831,9 @@ function __dcAgentMain() {
                 gWriter = trimText(info[0].textContent);
             }
             // 사진 첨부/개념 아이콘. 전체글: sp-lst-img(사진)/sp-lst-txt(글).
-            // 개념글: sp-lst-recomimg(사진, 진한색)/sp-lst-recomtxt(글, 연한색).
-            var spEl = q(li, ".sp-lst");
-            var spCls = spEl ? (spEl.className || "") : "";
-            if (spCls) { posts._spSet[spCls] = (posts._spSet[spCls] || 0) + 1; }
-            var hasImg = (q(li, ".sp-lst-img") || q(li, ".sp-lst-recomimg")) ? 1 : 0;
-            var isRecomm = (q(li, ".sp-lst-recomimg") || q(li, ".sp-lst-recomtxt")) ? 1 : 0;
+            // 개념글: sp-lst-recoimg(사진, 진한색)/sp-lst-recotxt(글, 연한색).
+            var hasImg = (q(li, ".sp-lst-img") || q(li, ".sp-lst-recoimg")) ? 1 : 0;
+            var isRecomm = (q(li, ".sp-lst-recoimg") || q(li, ".sp-lst-recotxt")) ? 1 : 0;
             posts.push({
                 no: no,
                 title: title,
@@ -1117,15 +1113,7 @@ function __dcAgentMain() {
                             "?page=" + (req.page || 1) +
                             (req.recommend ? "&recommend=1" : "");
                     httpGet(url, req, function (html) {
-                        var pl = parseList(html);
-                        var cls = [];
-                        for (var sc in pl._spSet) {
-                            if (pl._spSet.hasOwnProperty(sc)) {
-                                cls.push(sc + "(" + pl._spSet[sc] + ")");
-                            }
-                        }
-                        send({ type: "list", req: req, posts: pl,
-                               dbg: (req.recommend ? "REC " : "ALL ") + cls.join(", ") });
+                        send({ type: "list", req: req, posts: parseList(html) });
                     });
                 } else if (req.op === "article") {
                     httpGet("/board/" + encodeURIComponent(req.id) + "/" +

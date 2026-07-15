@@ -1309,8 +1309,6 @@ NavigationPane {
                     if (msg.req && msg.req.seq !== expectSeq) {
                         return
                     }
-                    dcClient.writeDebugLog("WRITE " + (msg.ok ? "OK" : "FAIL")
-                            + " url=" + (msg.url || "") + " :: " + (msg.message || ""))
                     busy = false
                     if (msg.ok) {
                         wpStatus.text = "등록 완료"

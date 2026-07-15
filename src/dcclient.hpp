@@ -37,8 +37,6 @@ public:
     Q_INVOKABLE void saveCommentNick(const QString &nick);
     Q_INVOKABLE QString lastCommentPw() const;
     Q_INVOKABLE void saveCommentPw(const QString &pw);
-    // 진단 로그를 공유 폴더 파일에 추가 (기기에서 PC로 회수용)
-    Q_INVOKABLE void writeDebugLog(const QString &text);
 
 signals:
     void loadingChanged(bool loading);

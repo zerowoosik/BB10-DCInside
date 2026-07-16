@@ -714,6 +714,17 @@ function __dcAgentMain() {
         });
     }
 
+    // 로그인 상태 확인: 모바일 메인 HTML에 로그아웃 링크(auth/logout)가 있으면
+    // 로그인 상태, 로그인 링크(auth/login)만 있으면 비로그인.
+    function doLoginStatus(req) {
+        httpGet("/", req, function (html) {
+            var h = html || "";
+            // 로그인 상태에서만 로그아웃 링크(/auth/logout)가 노출된다.
+            var loggedIn = /auth\/logout/i.test(h);
+            send({ type: "loginStatus", req: req, loggedIn: loggedIn ? 1 : 0 });
+        });
+    }
+
     function httpGet(url, req, onDone) {
         var xhr = new XMLHttpRequest();
         var finished = false;
@@ -1168,6 +1179,8 @@ function __dcAgentMain() {
                     doPostDelete(req);
                 } else if (req.op === "recommend") {
                     doRecommend(req);
+                } else if (req.op === "loginStatus") {
+                    doLoginStatus(req);
                 } else if (req.op === "write") {
                     doWritePost(req);
                 } else {

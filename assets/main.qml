@@ -26,6 +26,20 @@ NavigationPane {
     property variant currentSearchPage: null
     property variant currentWritePage: null
 
+    // ---- login ----
+    property bool loggedIn: false
+
+    // 앱 메뉴(메뉴 버튼): 상태에 따라 로그인/로그아웃 한 항목만 노출.
+    Menu.definition: MenuDefinition {
+        actions: [
+            ActionItem {
+                title: nav.loggedIn ? "로그아웃" : "로그인"
+                imageSource: "asset:///icons/ic_user.png"
+                onTriggered: nav.loggedIn ? nav.openLogout() : nav.openLogin()
+            }
+        ]
+    }
+
     property string mobileUserAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 
     onCreationCompleted: {
@@ -187,6 +201,18 @@ NavigationPane {
         return req.seq
     }
 
+    function requestLoginStatus() {
+        sendReq({ op: "loginStatus", seq: nextSeq() })
+    }
+
+    function openLogin() {
+        openWebPage("https://m.dcinside.com/auth/login", "dcinside 로그인", "login")
+    }
+
+    function openLogout() {
+        openWebPage("https://m.dcinside.com/auth/logout", "dcinside 로그아웃", "logout")
+    }
+
     function requestWritePost(fields) {
         var req = {
             op: "write", seq: nextSeq(),
@@ -230,6 +256,7 @@ NavigationPane {
                 bridgeReady = true
                 bridgeStatus = "온라인"
                 flushQueue()
+                requestLoginStatus()
             }
             return
         }
@@ -262,6 +289,10 @@ NavigationPane {
             return
         }
         pendingCount = Math.max(0, pendingCount - 1)
+        if (msg.type === "loginStatus") {
+            loggedIn = (msg.loggedIn === 1)
+            return
+        }
         if (msg.type === "list") {
             if (currentGalleryPage !== null) {
                 currentGalleryPage.onListResult(msg)
@@ -443,21 +474,6 @@ NavigationPane {
         id: homePage
         property string hint: ""
         property int recentCount: 0
-
-        actions: [
-            ActionItem {
-                title: "로그인"
-                imageSource: "asset:///icons/ic_user.png"
-                ActionBar.placement: ActionBarPlacement.OnBar
-                onTriggered: nav.openWebPage("https://m.dcinside.com/auth/login",
-                        "dcinside 로그인", "login")
-            },
-            ActionItem {
-                title: "로그아웃"
-                onTriggered: nav.openWebPage("https://m.dcinside.com/auth/logout",
-                        "dcinside 로그아웃", "login")
-            }
-        ]
 
         Container {
             background: Color.create("#121216")
@@ -1244,6 +1260,22 @@ NavigationPane {
                                         wPage.wLoading = false
                                     } else {
                                         wPage.wLoading = true
+                                    }
+
+                                    // 로그인/로그아웃 흐름 자동 종료:
+                                    // 성공하면 m.dcinside.com 일반 페이지(/auth/ 아님)로 이동한다.
+                                    // 로그인 실패 시엔 msign.dcinside.com/login 에 머물러 닫히지 않는다.
+                                    if (loadRequest.status === WebLoadStatus.Succeeded
+                                            && (wPage.refreshKind === "login" || wPage.refreshKind === "logout")) {
+                                        var u = loadRequest.url + ""
+                                        if (u.indexOf("://m.dcinside.com") !== -1
+                                                && u.indexOf("/auth/") === -1) {
+                                            var wasLogin = (wPage.refreshKind === "login")
+                                            wPage.refreshKind = "done"
+                                            nav.loggedIn = wasLogin
+                                            nav.pop()
+                                            nav.requestLoginStatus()
+                                        }
                                     }
                                 }
                             }

@@ -28,6 +28,9 @@ NavigationPane {
 
     // ---- login ----
     property bool loggedIn: false
+    // 로그인 검증 중인 웹뷰 페이지(성공/실패를 URL로 구분 못 해 브리지로 확인). null이면 검증 안 함.
+    property variant pendingLoginPage: null
+    property int loginVerifyTries: 0
 
     // 앱 메뉴(메뉴 버튼): 상태에 따라 로그인/로그아웃 한 항목만 노출.
     Menu.definition: MenuDefinition {
@@ -211,6 +214,13 @@ NavigationPane {
         openWebPage("https://m.dcinside.com/auth/login", "dcinside 로그인", "login")
     }
 
+    // 로그인 웹뷰가 메인으로 이동했을 때 호출: 성공/실패를 브리지로 검증한다.
+    function beginLoginVerify(page) {
+        pendingLoginPage = page
+        loginVerifyTries = 0
+        requestLoginStatus(1200)
+    }
+
     function openLogout() {
         openWebPage("https://m.dcinside.com/auth/logout", "dcinside 로그아웃", "logout")
     }
@@ -293,6 +303,29 @@ NavigationPane {
         pendingCount = Math.max(0, pendingCount - 1)
         if (msg.type === "loginStatus") {
             loggedIn = (msg.loggedIn === 1)
+            if (pendingLoginPage !== null) {
+                if (nav.top !== pendingLoginPage) {
+                    // 사용자가 이미 웹뷰를 벗어남 → 검증 취소
+                    pendingLoginPage = null
+                } else if (loggedIn) {
+                    // 로그인 성공 확인 → 웹뷰 닫기
+                    var okPage = pendingLoginPage
+                    pendingLoginPage = null
+                    okPage.refreshKind = "done"
+                    nav.pop()
+                } else {
+                    // 아직 로그아웃 상태 → 쿠키 전파 지연 대비 한 번 더 확인, 그래도 아니면 실패로 보고
+                    // 로그인 페이지로 되돌린다.
+                    loginVerifyTries = loginVerifyTries + 1
+                    if (loginVerifyTries < 2) {
+                        requestLoginStatus(1000)
+                    } else {
+                        var failPage = pendingLoginPage
+                        pendingLoginPage = null
+                        failPage.retryLogin()
+                    }
+                }
+            }
             return
         }
         if (msg.type === "list") {
@@ -1251,6 +1284,13 @@ NavigationPane {
                     wView.url = url
                 }
 
+                // 로그인 실패 시 로그인 페이지로 되돌린다(웹뷰는 그대로 유지).
+                function retryLogin() {
+                    refreshKind = "login"
+                    wLoading = true
+                    wView.url = "https://m.dcinside.com/auth/login"
+                }
+
                 Container {
                     background: Color.create("#121216")
                     horizontalAlignment: HorizontalAlignment.Fill
@@ -1314,12 +1354,17 @@ NavigationPane {
                                         var path = u.replace(/^https?:\/\/m\.dcinside\.com/, "")
                                         var onAuth = (path.indexOf("/auth/") === 0)
                                         if (onMain && !onAuth) {
-                                            var wasLogin = (wPage.refreshKind === "login")
-                                            wPage.refreshKind = "done"
-                                            nav.loggedIn = wasLogin
-                                            nav.pop()
-                                            // 쿠키 전파 후 브리지로 실제 상태 재확인(버튼은 이미 낙관적으로 반영됨)
-                                            nav.requestLoginStatus(1200)
+                                            if (wPage.refreshKind === "logout") {
+                                                // 로그아웃은 실패 개념이 없다 → 바로 닫고 상태 갱신
+                                                wPage.refreshKind = "done"
+                                                nav.loggedIn = false
+                                                nav.pop()
+                                                nav.requestLoginStatus(1200)
+                                            } else {
+                                                // 로그인은 성공/실패 둘 다 메인으로 오므로 URL로 구분 불가.
+                                                // 브리지로 실제 로그인 여부를 확인해 성공이면 닫고 실패면 로그인 페이지로 되돌린다.
+                                                nav.beginLoginVerify(wPage)
+                                            }
                                         }
                                     }
                                 }

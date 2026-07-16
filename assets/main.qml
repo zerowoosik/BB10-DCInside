@@ -1303,9 +1303,15 @@ NavigationPane {
                                     // 로그인 실패 시엔 msign.dcinside.com/login 에 머물러 닫히지 않는다.
                                     if (loadRequest.status === WebLoadStatus.Succeeded
                                             && (wPage.refreshKind === "login" || wPage.refreshKind === "logout")) {
-                                        var u = loadRequest.url + ""
-                                        if (u.indexOf("://m.dcinside.com") !== -1
-                                                && u.indexOf("/auth/") === -1) {
+                                        // 로그인 페이지 URL은 msign.dcinside.com/login?r_url=https://m.dcinside.com
+                                        // 처럼 쿼리스트링에 m.dcinside.com 을 품고 있다. 단순 substring 검사는
+                                        // 여기에 오탐해 로그인 화면이 뜨자마자 닫혔다. 반드시 URL의 호스트가
+                                        // m.dcinside.com 일 때만(시작 앵커) 로그인 성공/로그아웃 완료로 본다.
+                                        var u = (loadRequest.url + "").split("#")[0]
+                                        var onMain = /^https?:\/\/m\.dcinside\.com(\/|\?|$)/.test(u)
+                                        var path = u.replace(/^https?:\/\/m\.dcinside\.com/, "")
+                                        var onAuth = (path.indexOf("/auth/") === 0)
+                                        if (onMain && !onAuth) {
                                             var wasLogin = (wPage.refreshKind === "login")
                                             wPage.refreshKind = "done"
                                             nav.loggedIn = wasLogin

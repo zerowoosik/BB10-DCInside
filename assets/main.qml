@@ -510,6 +510,42 @@ NavigationPane {
                     textStyle.base: SystemDefaults.TextStyles.SmallText
                     verticalAlignment: VerticalAlignment.Center
                 }
+
+                // 로그인/로그아웃 칩: 상태에 따라 라벨이 바뀐다(로그아웃=로그인 노출).
+                Container {
+                    verticalAlignment: VerticalAlignment.Center
+                    leftMargin: 16
+                    leftPadding: 14
+                    rightPadding: 14
+                    topPadding: 8
+                    bottomPadding: 8
+                    background: nav.loggedIn ? Color.create("#8a3b3b") : Color.create("#2f6bff")
+                    layout: StackLayout {
+                        orientation: LayoutOrientation.LeftToRight
+                    }
+
+                    gestureHandlers: [
+                        TapHandler {
+                            onTapped: nav.loggedIn ? nav.openLogout() : nav.openLogin()
+                        }
+                    ]
+
+                    ImageView {
+                        imageSource: "asset:///icons/ic_user.png"
+                        preferredWidth: 26
+                        preferredHeight: 26
+                        verticalAlignment: VerticalAlignment.Center
+                        rightMargin: 8
+                    }
+
+                    Label {
+                        text: nav.loggedIn ? "로그아웃" : "로그인"
+                        textStyle.color: Color.White
+                        textStyle.fontWeight: FontWeight.Bold
+                        textStyle.base: SystemDefaults.TextStyles.SmallText
+                        verticalAlignment: VerticalAlignment.Center
+                    }
+                }
             }
 
             // search row

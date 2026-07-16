@@ -679,6 +679,41 @@ function __dcAgentMain() {
         });
     }
 
+    // 추천/비추천 (same-origin). 게시글에서 csrf를 얻어 /ajax/recommend|
+    // nonrecommend 에 POST. 추천 코드(캡차) 요구 시 코드 이미지로 재시도.
+    function doRecommend(req) {
+        var postPath = "/board/" + enc(req.id) + "/" + enc(req.no);
+        setReferer(postPath);
+        httpGet(postPath, req, function (html) {
+            var tk = parsePostTokens(html);
+            var down = req.kind === "down";
+            var url = down ? "/ajax/nonrecommend" : "/ajax/recommend";
+            var type = down ? "nonrecommend_join" : "recommend_join";
+            var body = "type=" + enc(type)
+                    + "&id=" + enc(req.id)
+                    + "&no=" + enc(req.no)
+                    + "&captcha_code=" + enc(req.captchaCode || "")
+                    + "&rand_code=" + enc(req.ranCode || "");
+            httpPost(url, body, { "X-CSRF-TOKEN": tk.csrf }, req, function (res) {
+                var out;
+                try { out = JSON.parse(res); } catch (e) { out = {}; }
+                if (out.result == 1 || out.result === true) {
+                    send({ type: "recommendResult", req: req, ok: true, down: down });
+                    return;
+                }
+                var cause = out.cause || "";
+                if (cause === "captcha") {
+                    send({ type: "recommendResult", req: req, ok: false, captcha: true, down: down,
+                           captchaUrl: captchaUrlFor(req.id, out.ran_code),
+                           ranCode: out.ran_code });
+                } else {
+                    send({ type: "recommendResult", req: req, ok: false, down: down,
+                           message: cause || (down ? "비추천 실패" : "추천 실패") });
+                }
+            });
+        });
+    }
+
     function httpGet(url, req, onDone) {
         var xhr = new XMLHttpRequest();
         var finished = false;
@@ -973,11 +1008,14 @@ function __dcAgentMain() {
 
         article.views = "";
         article.recommend = "";
+        article.nonrecommend = "";
         var stats = qa(q(doc, ".gall-thum-btm"), ".ginfo2 li");
         for (i = 0; i < stats.length; i++) {
             t = trimText(stats[i].textContent);
             if (t.indexOf("조회") === 0) {
                 article.views = digits(t);
+            } else if (t.indexOf("비추천") === 0) {
+                article.nonrecommend = digits(t);
             } else if (t.indexOf("추천") === 0) {
                 article.recommend = digits(t);
             }
@@ -1128,6 +1166,8 @@ function __dcAgentMain() {
                     doCommentDelete(req);
                 } else if (req.op === "postDel") {
                     doPostDelete(req);
+                } else if (req.op === "recommend") {
+                    doRecommend(req);
                 } else if (req.op === "write") {
                     doWritePost(req);
                 } else {

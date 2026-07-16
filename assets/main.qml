@@ -180,6 +180,13 @@ NavigationPane {
         return req.seq
     }
 
+    function requestRecommend(id, no, kind, captchaCode, ranCode) {
+        var req = { op: "recommend", seq: nextSeq(), id: id, no: no, kind: kind,
+                    captchaCode: captchaCode || "", ranCode: ranCode || "" }
+        sendReq(req)
+        return req.seq
+    }
+
     function requestWritePost(fields) {
         var req = {
             op: "write", seq: nextSeq(),
@@ -279,6 +286,10 @@ NavigationPane {
             if (currentArticlePage !== null) {
                 currentArticlePage.onPostDelResult(msg)
             }
+        } else if (msg.type === "recommendResult") {
+            if (currentArticlePage !== null) {
+                currentArticlePage.onRecommendResult(msg)
+            }
         } else if (msg.type === "writeResult") {
             if (currentWritePage !== null) {
                 currentWritePage.onWriteResult(msg)
@@ -295,6 +306,8 @@ NavigationPane {
                 currentArticlePage.onCommentError(msg.message)
             } else if (op === "postDel" && currentArticlePage !== null) {
                 currentArticlePage.onPostDelResult({ ok: false, message: msg.message })
+            } else if (op === "recommend" && currentArticlePage !== null) {
+                currentArticlePage.onRecommendResult({ ok: false, message: msg.message })
             } else if (op === "write" && currentWritePage !== null) {
                 currentWritePage.onWriteResult({ ok: false, message: msg.message })
             }
@@ -2078,6 +2091,13 @@ NavigationPane {
                 property bool delBusy: false
                 property string delTargetNo: ""
                 property bool postDelBusy: false
+                property int recCount: 0
+                property int nonRecCount: 0
+                property bool recBusy: false
+                property bool recCaptchaVisible: false
+                property string recCaptchaUrl: ""
+                property string recCaptchaRan: ""
+                property bool recPendingDown: false
                 property variant saveAllList: []
                 property int saveAllIndex: 0
                 property int saveAllOk: 0
@@ -2097,8 +2117,48 @@ NavigationPane {
                     aCommentBox.removeAll()
                     aMeta.text = ""
                     aStats.text = ""
+                    recCaptchaVisible = false
+                    recStatus.text = ""
                     aCommentHeader.text = "댓글"
                     expectSeq = nav.requestArticle(galleryId, postNo)
+                }
+
+                function doRecommend(down) {
+                    if (recBusy) {
+                        return
+                    }
+                    recBusy = true
+                    recPendingDown = down
+                    recStatus.text = down ? "비추천 중…" : "추천 중…"
+                    nav.requestRecommend(galleryId, postNo, down ? "down" : "up",
+                            recCaptchaVisible ? recCaptcha.text : "",
+                            recCaptchaVisible ? recCaptchaRan : "")
+                }
+
+                function onRecommendResult(msg) {
+                    recBusy = false
+                    if (msg.ok) {
+                        recCaptchaVisible = false
+                        recCaptcha.text = ""
+                        if (msg.down) {
+                            nonRecCount = nonRecCount + 1
+                            recStatus.text = "비추천 완료"
+                        } else {
+                            recCount = recCount + 1
+                            recStatus.text = "추천 완료"
+                        }
+                        return
+                    }
+                    if (msg.captcha) {
+                        recCaptchaVisible = true
+                        recCaptchaRan = msg.ranCode
+                        recCaptchaUrl = msg.captchaUrl
+                        recCaptchaImg.html = "<html><body style=\"margin:0;background:#fff\">"
+                                + "<img src=\"" + msg.captchaUrl + "\" style=\"height:60px\"/></body></html>"
+                        recStatus.text = (msg.down ? "비추천" : "추천") + " 코드를 입력해 주세요"
+                        return
+                    }
+                    recStatus.text = msg.message || "실패"
                 }
 
                 function onArticleResult(msg) {
@@ -2120,14 +2180,9 @@ NavigationPane {
                         metaParts.push(article.date)
                     }
                     aMeta.text = metaParts.join(" · ")
-                    var statParts = []
-                    if (article.views) {
-                        statParts.push("조회 " + article.views)
-                    }
-                    if (article.recommend) {
-                        statParts.push("추천 " + article.recommend)
-                    }
-                    aStats.text = statParts.join(" · ")
+                    aStats.text = article.views ? ("조회 " + article.views) : ""
+                    recCount = parseInt(article.recommend || "0") || 0
+                    nonRecCount = parseInt(article.nonrecommend || "0") || 0
 
                     var segments = article.segments || []
                     for (var i = 0; i < segments.length; i++) {
@@ -3033,6 +3088,81 @@ NavigationPane {
                                     horizontalAlignment: HorizontalAlignment.Fill
                                     preferredHeight: 2
                                     topMargin: 24
+                                }
+
+                                // 추천 / 비추천
+                                Container {
+                                    horizontalAlignment: HorizontalAlignment.Center
+                                    topMargin: 18
+                                    layout: StackLayout {
+                                        orientation: LayoutOrientation.LeftToRight
+                                    }
+
+                                    Button {
+                                        text: "▲ 추천 " + aPage.recCount
+                                        color: Color.create("#2f6bff")
+                                        preferredWidth: 240
+                                        enabled: ! aPage.recBusy
+                                        onClicked: aPage.doRecommend(false)
+                                    }
+
+                                    Button {
+                                        text: "▼ 비추천 " + aPage.nonRecCount
+                                        color: Color.create("#8a3b3b")
+                                        preferredWidth: 240
+                                        leftMargin: 12
+                                        enabled: ! aPage.recBusy
+                                        onClicked: aPage.doRecommend(true)
+                                    }
+                                }
+
+                                // 추천 코드(캡차) — 필요할 때만
+                                Container {
+                                    horizontalAlignment: HorizontalAlignment.Center
+                                    visible: aPage.recCaptchaVisible
+                                    topMargin: 10
+                                    layout: StackLayout {
+                                        orientation: LayoutOrientation.LeftToRight
+                                    }
+
+                                    WebView {
+                                        id: recCaptchaImg
+                                        preferredWidth: 180
+                                        preferredHeight: 66
+                                        verticalAlignment: VerticalAlignment.Center
+                                    }
+
+                                    TextField {
+                                        id: recCaptcha
+                                        hintText: "코드"
+                                        preferredWidth: 200
+                                        leftMargin: 10
+                                        verticalAlignment: VerticalAlignment.Center
+                                    }
+
+                                    Button {
+                                        text: "확인"
+                                        color: Color.create("#4a5bc4")
+                                        leftMargin: 8
+                                        verticalAlignment: VerticalAlignment.Center
+                                        onClicked: aPage.doRecommend(aPage.recPendingDown)
+                                    }
+                                }
+
+                                Label {
+                                    id: recStatus
+                                    visible: text.length > 0
+                                    horizontalAlignment: HorizontalAlignment.Center
+                                    topMargin: 8
+                                    textStyle.color: Color.create("#9fe8a8")
+                                    textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                                }
+
+                                Container {
+                                    background: Color.create("#26262c")
+                                    horizontalAlignment: HorizontalAlignment.Fill
+                                    preferredHeight: 2
+                                    topMargin: 18
                                 }
 
                                 Label {

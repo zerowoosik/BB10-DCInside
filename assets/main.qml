@@ -446,11 +446,16 @@ NavigationPane {
 
         actions: [
             ActionItem {
-                title: "로그인/로그아웃"
+                title: "로그인"
                 imageSource: "asset:///icons/ic_user.png"
                 ActionBar.placement: ActionBarPlacement.OnBar
-                onTriggered: nav.openWebPage("https://m.dcinside.com/",
-                        "dcinside 로그인 · 로그아웃", "login")
+                onTriggered: nav.openWebPage("https://m.dcinside.com/auth/login",
+                        "dcinside 로그인", "login")
+            },
+            ActionItem {
+                title: "로그아웃"
+                onTriggered: nav.openWebPage("https://m.dcinside.com/auth/logout",
+                        "dcinside 로그아웃", "login")
             }
         ]
 

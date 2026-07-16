@@ -214,11 +214,12 @@ NavigationPane {
         openWebPage("https://m.dcinside.com/auth/login", "dcinside 로그인", "login")
     }
 
-    // 로그인 웹뷰가 메인으로 이동했을 때 호출: 성공/실패를 브리지로 검증한다.
+    // 로그인 웹뷰가 메인으로 이동하기 시작하면 호출: 성공/실패를 브리지로 검증한다.
+    // 즉시 1차 확인(성공이면 바로 닫힘) 후, 쿠키 전파 지연 대비 재확인은 dispatch에서.
     function beginLoginVerify(page) {
         pendingLoginPage = page
         loginVerifyTries = 0
-        requestLoginStatus(1200)
+        requestLoginStatus(0)
     }
 
     function openLogout() {
@@ -314,11 +315,11 @@ NavigationPane {
                     okPage.refreshKind = "done"
                     nav.pop()
                 } else {
-                    // 아직 로그아웃 상태 → 쿠키 전파 지연 대비 한 번 더 확인, 그래도 아니면 실패로 보고
-                    // 로그인 페이지로 되돌린다.
+                    // 아직 로그아웃 상태 → 쿠키 전파 지연 대비 재확인(0→1.2s→1s),
+                    // 그래도 아니면 실패로 보고 로그인 페이지로 되돌린다.
                     loginVerifyTries = loginVerifyTries + 1
-                    if (loginVerifyTries < 2) {
-                        requestLoginStatus(1000)
+                    if (loginVerifyTries < 3) {
+                        requestLoginStatus(loginVerifyTries === 1 ? 1200 : 1000)
                     } else {
                         var failPage = pendingLoginPage
                         pendingLoginPage = null
@@ -1285,9 +1286,13 @@ NavigationPane {
                 }
 
                 // 로그인 실패 시 로그인 페이지로 되돌린다(웹뷰는 그대로 유지).
+                // 진행 중이던 메인 페이지 로드는 즉시 중단하고 이동한다.
                 function retryLogin() {
                     refreshKind = "login"
                     wLoading = true
+                    if (wView.stop) {
+                        wView.stop()
+                    }
                     wView.url = "https://m.dcinside.com/auth/login"
                 }
 
@@ -1340,10 +1345,11 @@ NavigationPane {
                                         wPage.wLoading = true
                                     }
 
-                                    // 로그인/로그아웃 흐름 자동 종료:
-                                    // 성공하면 m.dcinside.com 일반 페이지(/auth/ 아님)로 이동한다.
-                                    // 로그인 실패 시엔 msign.dcinside.com/login 에 머물러 닫히지 않는다.
-                                    if (loadRequest.status === WebLoadStatus.Succeeded
+                                    // 로그인/로그아웃 흐름 자동 종료.
+                                    // 메인 페이지 로드 "시작(Started)" 시점부터 처리해서 무거운 홈이
+                                    // 다 그려질 때까지 기다리지 않는다(실패 후 복귀가 느리던 문제).
+                                    if ((loadRequest.status === WebLoadStatus.Started
+                                            || loadRequest.status === WebLoadStatus.Succeeded)
                                             && (wPage.refreshKind === "login" || wPage.refreshKind === "logout")) {
                                         // 로그인 페이지 URL은 msign.dcinside.com/login?r_url=https://m.dcinside.com
                                         // 처럼 쿼리스트링에 m.dcinside.com 을 품고 있다. 단순 substring 검사는
@@ -1360,9 +1366,10 @@ NavigationPane {
                                                 nav.loggedIn = false
                                                 nav.pop()
                                                 nav.requestLoginStatus(1200)
-                                            } else {
+                                            } else if (nav.pendingLoginPage !== wPage) {
                                                 // 로그인은 성공/실패 둘 다 메인으로 오므로 URL로 구분 불가.
-                                                // 브리지로 실제 로그인 여부를 확인해 성공이면 닫고 실패면 로그인 페이지로 되돌린다.
+                                                // 브리지로 실제 로그인 여부를 확인해 성공이면 닫고 실패면 로그인
+                                                // 페이지로 되돌린다. (가드: Started/Succeeded 중복 시작 방지)
                                                 nav.beginLoginVerify(wPage)
                                             }
                                         }

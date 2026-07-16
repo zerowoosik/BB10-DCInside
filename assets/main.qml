@@ -444,6 +444,16 @@ NavigationPane {
         property string hint: ""
         property int recentCount: 0
 
+        actions: [
+            ActionItem {
+                title: "로그인/로그아웃"
+                imageSource: "asset:///icons/ic_user.png"
+                ActionBar.placement: ActionBarPlacement.OnBar
+                onTriggered: nav.openWebPage("https://m.dcinside.com/",
+                        "dcinside 로그인 · 로그아웃", "login")
+            }
+        ]
+
         Container {
             background: Color.create("#121216")
             horizontalAlignment: HorizontalAlignment.Fill

@@ -201,8 +201,10 @@ NavigationPane {
         return req.seq
     }
 
-    function requestLoginStatus() {
-        sendReq({ op: "loginStatus", seq: nextSeq() })
+    function requestLoginStatus(delayMs) {
+        // 로그인/로그아웃 직후엔 쿠키가 브리지 웹뷰로 전파될 시간이 필요하므로
+        // 지연을 준다(부팅 시 확인은 지연 없이 즉시).
+        sendReq({ op: "loginStatus", seq: nextSeq(), delay: (delayMs ? delayMs : 0) })
     }
 
     function openLogin() {
@@ -1316,7 +1318,8 @@ NavigationPane {
                                             wPage.refreshKind = "done"
                                             nav.loggedIn = wasLogin
                                             nav.pop()
-                                            nav.requestLoginStatus()
+                                            // 쿠키 전파 후 브리지로 실제 상태 재확인(버튼은 이미 낙관적으로 반영됨)
+                                            nav.requestLoginStatus(1200)
                                         }
                                     }
                                 }

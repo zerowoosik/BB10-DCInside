@@ -717,12 +717,21 @@ function __dcAgentMain() {
     // 로그인 상태 확인: 모바일 메인 HTML에 로그아웃 링크(auth/logout)가 있으면
     // 로그인 상태, 로그인 링크(auth/login)만 있으면 비로그인.
     function doLoginStatus(req) {
-        httpGet("/", req, function (html) {
-            var h = html || "";
-            // 로그인 상태에서만 로그아웃 링크(/auth/logout)가 노출된다.
-            var loggedIn = /auth\/logout/i.test(h);
-            send({ type: "loginStatus", req: req, loggedIn: loggedIn ? 1 : 0 });
-        });
+        var run = function () {
+            // 캐시버스터로 항상 최신 홈을 받는다(로그인 직후 stale 홈 방지).
+            httpGet("/?_dc=" + (new Date()).getTime(), req, function (html) {
+                var h = html || "";
+                // 로그인 판정: 로그아웃 링크(auth/logout)가 있거나, 로그아웃 상태에서만
+                // 노출되는 로그인 버튼(auth/login?r_url=)이 사라졌으면 로그인 상태로 본다.
+                var loggedIn = /auth\/logout/i.test(h) || !/auth\/login\?r_url=/i.test(h);
+                send({ type: "loginStatus", req: req, loggedIn: loggedIn ? 1 : 0 });
+            });
+        };
+        if (req.delay && req.delay > 0) {
+            window.setTimeout(run, req.delay);
+        } else {
+            run();
+        }
     }
 
     function httpGet(url, req, onDone) {

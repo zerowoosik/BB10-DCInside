@@ -1034,11 +1034,19 @@ function __dcAgentMain() {
             t = trimText(stats[i].textContent);
             if (t.indexOf("조회") === 0) {
                 article.views = digits(t);
-            } else if (t.indexOf("비추천") === 0) {
-                article.nonrecommend = digits(t);
             } else if (t.indexOf("추천") === 0) {
                 article.recommend = digits(t);
             }
+        }
+        // 비추천 수는 헤더 통계줄(ginfo2)에 없고 본문 하단 추천 위젯에만 있다.
+        // (추천 수도 위젯 값을 우선 — 헤더보다 정확)
+        var upEl = q(doc, "#recomm_btn");
+        if (upEl) {
+            article.recommend = digits(trimText(upEl.textContent));
+        }
+        var downEl = q(doc, "#nonrecomm_btn");
+        if (downEl) {
+            article.nonrecommend = digits(trimText(downEl.textContent));
         }
 
         var images = [];

@@ -2,6 +2,7 @@
 #include "webpimage.hpp"
 
 #include <bb/data/JsonDataAccess>
+#include <bb/system/FileTransferMode>
 #include <bb/system/InvokeManager>
 #include <bb/system/InvokeRequest>
 
@@ -373,6 +374,27 @@ void DcClient::saveCommentPw(const QString &pw)
 {
     QSettings settings;
     settings.setValue("comment/pw", pw);
+}
+
+// 움짤 mp4 재생: WebView는 사용자 제스처 없이는 video 재생을 막고, 본문/뷰어의
+// WebView는 터치도 차단돼 있어 재생 버튼을 누를 길이 없다 → 네이티브 플레이어
+// 카드로 여는 것이 유일하게 확실한 경로(하드웨어 h264).
+void DcClient::openVideo(const QString &path)
+{
+    if (path.isEmpty()) {
+        return;
+    }
+    if (!m_invokeManager) {
+        m_invokeManager = new bb::system::InvokeManager(this);
+    }
+    bb::system::InvokeRequest request;
+    request.setAction("bb.action.OPEN");
+    request.setMimeType("video/mp4");
+    request.setUri(QUrl::fromLocalFile(path));
+    // mp4는 앱 프라이빗 캐시에 있으므로, 플레이어가 읽을 수 있도록
+    // 인보케이션 프레임워크가 파일을 복사(브로커링)하게 한다.
+    request.setFileTransferMode(bb::system::FileTransferMode::CopyReadOnly);
+    m_invokeManager->invoke(request);
 }
 
 void DcClient::openInBrowser(const QString &url)

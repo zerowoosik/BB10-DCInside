@@ -989,7 +989,7 @@ NavigationPane {
                     var it = items[index]
                     galCounter.text = (index + 1) + " / " + items.length
                     galStatus.text = ""
-                    if (it.kind === "gif") {
+                    if (it.kind === "gif" || it.kind === "video") {
                         galGif.url = "file://" + it.viewPath
                         galGif.visible = true
                         galImage.visible = false
@@ -1161,6 +1161,31 @@ NavigationPane {
                             touchPropagationMode: TouchPropagationMode.None
                             horizontalAlignment: HorizontalAlignment.Fill
                             verticalAlignment: VerticalAlignment.Fill
+                        }
+                    }
+
+                    // 동영상 항목: WebView에선 재생 불가 → 네이티브 플레이어로
+                    Container {
+                        horizontalAlignment: HorizontalAlignment.Center
+                        verticalAlignment: VerticalAlignment.Center
+                        background: Color.create("#aa000000")
+                        leftPadding: 30
+                        rightPadding: 30
+                        topPadding: 18
+                        bottomPadding: 18
+                        visible: galPage.items.length > 0
+                                && galPage.items[galPage.index].kind === "video"
+                        gestureHandlers: [
+                            TapHandler {
+                                onTapped: dcClient.openVideo(
+                                        galPage.items[galPage.index].mediaPath)
+                            }
+                        ]
+                        Label {
+                            text: "▶ 재생"
+                            textStyle.color: Color.White
+                            textStyle.fontWeight: FontWeight.Bold
+                            textStyle.base: SystemDefaults.TextStyles.TitleText
                         }
                     }
 
@@ -2697,7 +2722,9 @@ NavigationPane {
                             gestureHandlers: [
                                 TapHandler {
                                     onTapped: {
-                                        if (imgSegRoot.viewerKind.length > 0) {
+                                        if (imgSegRoot.viewerKind === "video") {
+                                            dcClient.openVideo(imgSegRoot.mediaPath)
+                                        } else if (imgSegRoot.viewerKind.length > 0) {
                                             aPage.openGallery(imgSegRoot.imgKey)
                                         }
                                     }
@@ -2766,7 +2793,10 @@ NavigationPane {
                                 segGif.preferredHeight = size.h
                                 segGif.url = "file://" + htmlPath
                                 segGif.visible = true
-                                viewerKind = "gif"
+                                // mp4 움짤은 WebView에서 재생 불가(제스처 차단) →
+                                // 탭하면 네이티브 플레이어로 연다.
+                                viewerKind = (media.indexOf(".mp4") === media.length - 4)
+                                        ? "video" : "gif"
                                 viewerSrc = htmlPath
                                 mediaPath = media
                                 natW = w

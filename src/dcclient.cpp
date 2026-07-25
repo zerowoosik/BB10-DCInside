@@ -191,6 +191,8 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
     const bool isGif = bytes.startsWith("GIF8");
     const bool isWebp = bytes.size() >= 16 && bytes.startsWith("RIFF")
             && bytes.mid(8, 4) == "WEBP";
+    // 신형 webp-mp4 움짤은 data-mp4(h264)를 받는다: [4..7]=="ftyp"
+    const bool isMp4 = bytes.size() >= 12 && bytes.mid(4, 4) == "ftyp";
 
     // WebP: decode with the bundled libwebp into a PNG that ImageView can
     // show. Animated WebP falls through to the WebView route below.
@@ -204,15 +206,16 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
         }
     }
 
-    // GIF (ImageView cannot animate it) and undecodable WebP: write the raw
-    // file plus a wrapper page, rendered by an inline WebView. A local file
-    // instead of a data URI avoids pushing megabytes through the QML bridge.
-    if (isGif || isWebp) {
+    // GIF (ImageView cannot animate it), undecodable WebP, and mp4 움짤:
+    // write the raw file plus a wrapper page, rendered by an inline WebView.
+    // A local file instead of a data URI avoids pushing megabytes through
+    // the QML bridge.
+    if (isGif || isWebp || isMp4) {
         int rawWidth = 0;
         int rawHeight = 0;
         readImageSize(bytes, &rawWidth, &rawHeight);
 
-        const QString ext = isGif ? ".gif" : ".webp";
+        const QString ext = isMp4 ? ".mp4" : (isGif ? ".gif" : ".webp");
         const QString mediaPath = dir.absoluteFilePath(base + ext);
         QFile imgFile(mediaPath);
         if (!imgFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -222,6 +225,21 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
         imgFile.write(bytes);
         imgFile.close();
 
+        // onerror 대체 문구가 한글이므로 charset 메타가 없으면 Latin-1로
+        // 해석되어 외계어로 깨진다.
+        const QString media = isMp4
+                ? QString::fromUtf8(
+                        "<video src=\"%1\" style=\"width:100%\" "
+                        "autoplay loop muted controls "
+                        "onerror=\"document.body.innerHTML="
+                        "'<div style=&quot;color:#8f8f98;padding:8px&quot;>"
+                        "[동영상을 재생할 수 없습니다]</div>'\"></video>")
+                : QString::fromUtf8(
+                        "<img src=\"%1\" style=\"width:100%\" "
+                        "onerror=\"document.body.innerHTML="
+                        "'<div style=&quot;color:#8f8f98;padding:8px&quot;>"
+                        "[이 형식은 기기에서 표시할 수 없습니다]</div>'\"/>");
+
         const QString htmlPath = dir.absoluteFilePath(base + ".html");
         QFile htmlFile(htmlPath);
         if (!htmlFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -229,14 +247,11 @@ void DcClient::handleImage(QNetworkReply *reply, const QByteArray &bytes)
             return;
         }
         const QString html = QString::fromUtf8(
-                "<!DOCTYPE html><html><head><meta name=\"viewport\" "
+                "<!DOCTYPE html><html><head><meta charset=\"utf-8\"/>"
+                "<meta name=\"viewport\" "
                 "content=\"width=device-width, initial-scale=1.0\"/></head>"
                 "<body style=\"margin:0;padding:0;background-color:#121216\">"
-                "<img src=\"%1\" style=\"width:100%\" "
-                "onerror=\"document.body.innerHTML="
-                "'<div style=&quot;color:#8f8f98;padding:8px&quot;>"
-                "[이 형식은 기기에서 표시할 수 없습니다]</div>'\"/>"
-                "</body></html>").arg(base + ext);
+                "%1</body></html>").arg(media.arg(base + ext));
         htmlFile.write(html.toUtf8());
         htmlFile.close();
 
@@ -272,6 +287,9 @@ QString DcClient::imageExtension(const QByteArray &bytes) const
     }
     if (bytes.size() >= 12 && bytes.startsWith("RIFF") && bytes.mid(8, 4) == "WEBP") {
         return ".webp";
+    }
+    if (bytes.size() >= 12 && bytes.mid(4, 4) == "ftyp") {
+        return ".mp4";
     }
     return ".jpg";
 }

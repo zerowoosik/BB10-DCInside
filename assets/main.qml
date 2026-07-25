@@ -2746,14 +2746,9 @@ NavigationPane {
                             gestureHandlers: [
                                 TapHandler {
                                     onTapped: {
-                                        if (imgSegRoot.viewerKind === "video") {
-                                            // GIF처럼 인라인 재생 중 — 탭은 일시정지/재개
-                                            if (segPlayer.mediaState === MediaState.Started) {
-                                                segPlayer.pause()
-                                            } else {
-                                                segPlayer.play()
-                                            }
-                                        } else if (imgSegRoot.viewerKind.length > 0) {
+                                        // 비디오도 이미지와 동일: 탭 = 풀스크린 뷰어
+                                        // (뷰어에서 반복 재생 + 저장 가능)
+                                        if (imgSegRoot.viewerKind.length > 0) {
                                             aPage.openGallery(imgSegRoot.imgKey)
                                         }
                                     }

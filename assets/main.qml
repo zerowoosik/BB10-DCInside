@@ -1000,7 +1000,13 @@ NavigationPane {
                     galCounter.text = (index + 1) + " / " + items.length
                     galStatus.text = ""
                     if (it.kind === "video") {
-                        // 네이티브 플레이어 인라인 재생 (GIF처럼 반복)
+                        // 네이티브 플레이어 인라인 재생 (GIF처럼 반복).
+                        // 실제 비율은 재생 시작 후 metaData로 재조정된다(초기값 16:9).
+                        var pw = it.w > 0 && it.h > 0 ? it.w : 16
+                        var ph = it.w > 0 && it.h > 0 ? it.h : 9
+                        var sc = Math.min(viewW / pw, viewH / ph)
+                        galVideo.preferredWidth = Math.floor(pw * sc)
+                        galVideo.preferredHeight = Math.floor(ph * sc)
                         galPlayer.windowGroupId = dcClient.mainWindowGroupId()
                         galPlayer.windowId = galVideo.windowId
                         galPlayer.sourceUrl = "file://" + it.mediaPath
@@ -1062,6 +1068,15 @@ NavigationPane {
                         id: galPlayer
                         videoOutput: VideoOutput.PrimaryDisplay
                         repeatMode: RepeatMode.Track
+                        onMetaDataChanged: {
+                            var w = parseInt(metaData.width || 0)
+                            var h = parseInt(metaData.height || 0)
+                            if (w > 0 && h > 0) {
+                                var scale = Math.min(galPage.viewW / w, galPage.viewH / h)
+                                galVideo.preferredWidth = Math.floor(w * scale)
+                                galVideo.preferredHeight = Math.floor(h * scale)
+                            }
+                        }
                     },
                     Timer {
                         id: galSaveTimer
@@ -1191,7 +1206,9 @@ NavigationPane {
                             verticalAlignment: VerticalAlignment.Fill
                         }
 
-                        // mp4 움짤 인라인 재생 서피스 (뷰어는 한 번에 하나만 재생)
+                        // mp4 움짤 인라인 재생 서피스 (뷰어는 한 번에 하나만 재생).
+                        // Fill이면 화면(720x720)에 강제 스트레치돼 비율이 깨지므로
+                        // Center + 메타데이터 기반 aspect-fit 크기를 쓴다.
                         ForeignWindowControl {
                             id: galVideo
                             windowId: "dcGalVideo"
@@ -1199,8 +1216,8 @@ NavigationPane {
                             updatedProperties: WindowProperty.Size
                                     | WindowProperty.Position
                                     | WindowProperty.Visible
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            verticalAlignment: VerticalAlignment.Fill
+                            horizontalAlignment: HorizontalAlignment.Center
+                            verticalAlignment: VerticalAlignment.Center
                         }
                     }
 
@@ -2791,7 +2808,9 @@ NavigationPane {
                                 updatedProperties: WindowProperty.Size
                                         | WindowProperty.Position
                                         | WindowProperty.Visible
-                                horizontalAlignment: HorizontalAlignment.Fill
+                                // Fill이면 preferred 크기를 무시하고 늘어나 비율이
+                                // 깨진다(비디오 창은 박스를 그대로 채움) → Center.
+                                horizontalAlignment: HorizontalAlignment.Center
                             }
 
                             attachedObjects: [
@@ -2799,6 +2818,20 @@ NavigationPane {
                                     id: segPlayer
                                     videoOutput: VideoOutput.PrimaryDisplay
                                     repeatMode: RepeatMode.Track
+                                    // mp4 치수는 미리 알 수 없음(readImageSize 미지원) →
+                                    // 재생 시작 시 메타데이터로 받아 비율대로 박스 재조정.
+                                    onMetaDataChanged: {
+                                        var w = parseInt(metaData.width || 0)
+                                        var h = parseInt(metaData.height || 0)
+                                        if (w > 0 && h > 0
+                                                && imgSegRoot.viewerKind === "video") {
+                                            var size = imgSegRoot.displaySize(w, h)
+                                            segVideo.preferredWidth = size.w
+                                            segVideo.preferredHeight = size.h
+                                            imgSegRoot.natW = w
+                                            imgSegRoot.natH = h
+                                        }
+                                    }
                                 }
                             ]
 
@@ -2832,6 +2865,12 @@ NavigationPane {
                             }
 
                             function showGif(htmlPath, media, w, h) {
+                                if (media.indexOf(".mp4") === media.length - 4
+                                        && (w <= 0 || h <= 0)) {
+                                    // mp4 치수는 아직 모름 → 16:9로 시작, metaData가 보정
+                                    w = 16
+                                    h = 9
+                                }
                                 var size = displaySize(w, h)
                                 if (media.indexOf(".mp4") === media.length - 4) {
                                     // 인라인 자동 반복 재생 (GIF처럼)

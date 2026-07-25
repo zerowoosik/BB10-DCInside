@@ -34,6 +34,7 @@ public:
     Q_INVOKABLE void clearRecentGalleries();
     Q_INVOKABLE void openInBrowser(const QString &url);
     Q_INVOKABLE void openVideo(const QString &path);
+    Q_INVOKABLE QString mainWindowGroupId() const;
     Q_INVOKABLE QString lastCommentNick() const;
     Q_INVOKABLE void saveCommentNick(const QString &nick);
     Q_INVOKABLE QString lastCommentPw() const;

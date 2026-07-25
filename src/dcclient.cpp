@@ -2,6 +2,8 @@
 #include "webpimage.hpp"
 
 #include <bb/data/JsonDataAccess>
+#include <bb/cascades/Application>
+#include <bb/cascades/Window>
 #include <bb/system/FileTransferMode>
 #include <bb/system/InvokeManager>
 #include <bb/system/InvokeRequest>
@@ -395,6 +397,13 @@ void DcClient::openVideo(const QString &path)
     // 인보케이션 프레임워크가 파일을 복사(브로커링)하게 한다.
     request.setFileTransferMode(bb::system::FileTransferMode::CopyReadOnly);
     m_invokeManager->invoke(request);
+}
+
+// 인라인 비디오(MediaPlayer+ForeignWindow)가 앱 메인 창 그룹에 붙도록
+// 그룹 ID를 QML에 제공한다.
+QString DcClient::mainWindowGroupId() const
+{
+    return bb::cascades::Application::instance()->mainWindow()->groupId();
 }
 
 void DcClient::openInBrowser(const QString &url)

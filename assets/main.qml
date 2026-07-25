@@ -1,4 +1,5 @@
 import bb.cascades 1.4
+import bb.multimedia 1.0
 import QtQuick 1.0
 import "dcagent.js" as Agent
 
@@ -49,6 +50,15 @@ NavigationPane {
         dcClient.clearImageCache()
         refreshRecent()
         ensureBoot()
+    }
+
+    // 다른 페이지가 위에 올라오면 본문 인라인 비디오(ForeignWindow — 별도
+    // 네이티브 서피스라 페이지에 가려지지 않을 수 있음)를 일시정지하고,
+    // 본문으로 돌아오면 재개한다.
+    onTopChanged: {
+        if (currentArticlePage !== null) {
+            currentArticlePage.setVideosPaused(top !== currentArticlePage)
+        }
     }
 
     onPopTransitionEnded: {
@@ -989,7 +999,20 @@ NavigationPane {
                     var it = items[index]
                     galCounter.text = (index + 1) + " / " + items.length
                     galStatus.text = ""
-                    if (it.kind === "gif" || it.kind === "video") {
+                    if (it.kind === "video") {
+                        // 네이티브 플레이어 인라인 재생 (GIF처럼 반복)
+                        galPlayer.windowGroupId = dcClient.mainWindowGroupId()
+                        galPlayer.windowId = galVideo.windowId
+                        galPlayer.sourceUrl = "file://" + it.mediaPath
+                        galVideo.visible = true
+                        galImage.visible = false
+                        galGif.visible = false
+                        galPlayer.play()
+                        return
+                    }
+                    galPlayer.stop()
+                    galVideo.visible = false
+                    if (it.kind === "gif") {
                         galGif.url = "file://" + it.viewPath
                         galGif.visible = true
                         galImage.visible = false
@@ -1035,6 +1058,11 @@ NavigationPane {
                 }
 
                 attachedObjects: [
+                    MediaPlayer {
+                        id: galPlayer
+                        videoOutput: VideoOutput.PrimaryDisplay
+                        repeatMode: RepeatMode.Track
+                    },
                     Timer {
                         id: galSaveTimer
                         interval: 60
@@ -1162,30 +1190,17 @@ NavigationPane {
                             horizontalAlignment: HorizontalAlignment.Fill
                             verticalAlignment: VerticalAlignment.Fill
                         }
-                    }
 
-                    // 동영상 항목: WebView에선 재생 불가 → 네이티브 플레이어로
-                    Container {
-                        horizontalAlignment: HorizontalAlignment.Center
-                        verticalAlignment: VerticalAlignment.Center
-                        background: Color.create("#aa000000")
-                        leftPadding: 30
-                        rightPadding: 30
-                        topPadding: 18
-                        bottomPadding: 18
-                        visible: galPage.items.length > 0
-                                && galPage.items[galPage.index].kind === "video"
-                        gestureHandlers: [
-                            TapHandler {
-                                onTapped: dcClient.openVideo(
-                                        galPage.items[galPage.index].mediaPath)
-                            }
-                        ]
-                        Label {
-                            text: "▶ 재생"
-                            textStyle.color: Color.White
-                            textStyle.fontWeight: FontWeight.Bold
-                            textStyle.base: SystemDefaults.TextStyles.TitleText
+                        // mp4 움짤 인라인 재생 서피스 (뷰어는 한 번에 하나만 재생)
+                        ForeignWindowControl {
+                            id: galVideo
+                            windowId: "dcGalVideo"
+                            visible: false
+                            updatedProperties: WindowProperty.Size
+                                    | WindowProperty.Position
+                                    | WindowProperty.Visible
+                            horizontalAlignment: HorizontalAlignment.Fill
+                            verticalAlignment: VerticalAlignment.Fill
                         }
                     }
 
@@ -2441,6 +2456,15 @@ NavigationPane {
                 }
 
                 // 본문에 로드된 모든 이미지/움짤을 순서대로 수집
+                function setVideosPaused(paused) {
+                    for (var i = 0; i < aBodyBox.count(); i++) {
+                        var child = aBodyBox.at(i)
+                        if (child.objectName === "imgseg" && child.viewerKind === "video") {
+                            child.setVideoPaused(paused)
+                        }
+                    }
+                }
+
                 function collectImages() {
                     var list = []
                     for (var i = 0; i < aBodyBox.count(); i++) {
@@ -2723,7 +2747,12 @@ NavigationPane {
                                 TapHandler {
                                     onTapped: {
                                         if (imgSegRoot.viewerKind === "video") {
-                                            dcClient.openVideo(imgSegRoot.mediaPath)
+                                            // GIF처럼 인라인 재생 중 — 탭은 일시정지/재개
+                                            if (segPlayer.mediaState === MediaState.Started) {
+                                                segPlayer.pause()
+                                            } else {
+                                                segPlayer.play()
+                                            }
                                         } else if (imgSegRoot.viewerKind.length > 0) {
                                             aPage.openGallery(imgSegRoot.imgKey)
                                         }
@@ -2758,6 +2787,26 @@ NavigationPane {
                                 horizontalAlignment: HorizontalAlignment.Fill
                             }
 
+                            // mp4 움짤: WebView는 재생 못 하므로(제스처 정책+터치 차단)
+                            // 네이티브 MediaPlayer를 ForeignWindow로 임베드해 GIF처럼
+                            // 자동 반복 재생한다.
+                            ForeignWindowControl {
+                                id: segVideo
+                                visible: false
+                                updatedProperties: WindowProperty.Size
+                                        | WindowProperty.Position
+                                        | WindowProperty.Visible
+                                horizontalAlignment: HorizontalAlignment.Fill
+                            }
+
+                            attachedObjects: [
+                                MediaPlayer {
+                                    id: segPlayer
+                                    videoOutput: VideoOutput.PrimaryDisplay
+                                    repeatMode: RepeatMode.Track
+                                }
+                            ]
+
                             function displaySize(w, h) {
                                 var displayWidth = 672
                                 var displayHeight = 500
@@ -2789,15 +2838,26 @@ NavigationPane {
 
                             function showGif(htmlPath, media, w, h) {
                                 var size = displaySize(w, h)
-                                segGif.preferredWidth = size.w
-                                segGif.preferredHeight = size.h
-                                segGif.url = "file://" + htmlPath
-                                segGif.visible = true
-                                // mp4 움짤은 WebView에서 재생 불가(제스처 차단) →
-                                // 탭하면 네이티브 플레이어로 연다.
-                                viewerKind = (media.indexOf(".mp4") === media.length - 4)
-                                        ? "video" : "gif"
-                                viewerSrc = htmlPath
+                                if (media.indexOf(".mp4") === media.length - 4) {
+                                    // 인라인 자동 반복 재생 (GIF처럼)
+                                    segVideo.preferredWidth = size.w
+                                    segVideo.preferredHeight = size.h
+                                    segVideo.windowId = "vidseg_" + imgKey
+                                    segVideo.visible = true
+                                    segPlayer.windowGroupId = dcClient.mainWindowGroupId()
+                                    segPlayer.windowId = segVideo.windowId
+                                    segPlayer.sourceUrl = "file://" + media
+                                    segPlayer.play()
+                                    viewerKind = "video"
+                                    viewerSrc = media
+                                } else {
+                                    segGif.preferredWidth = size.w
+                                    segGif.preferredHeight = size.h
+                                    segGif.url = "file://" + htmlPath
+                                    segGif.visible = true
+                                    viewerKind = "gif"
+                                    viewerSrc = htmlPath
+                                }
                                 mediaPath = media
                                 natW = w
                                 natH = h
@@ -2807,6 +2867,17 @@ NavigationPane {
                             function showFailed(reason) {
                                 failReason = reason || ""
                                 loadState = "failed"
+                            }
+
+                            function setVideoPaused(paused) {
+                                if (viewerKind !== "video") {
+                                    return
+                                }
+                                if (paused) {
+                                    segPlayer.pause()
+                                } else {
+                                    segPlayer.play()
+                                }
                             }
                         }
                     },

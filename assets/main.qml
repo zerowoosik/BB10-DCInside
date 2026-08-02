@@ -1969,6 +1969,7 @@ NavigationPane {
                         gPostModel.append({
                             no: p.no,
                             title: p.title,
+                            read: dcClient.isPostRead(galleryId, p.no),
                             hasImage: p.hasImage === 1,
                             recomm: p.recomm === 1,
                             nickIcon: p.nickType === "g" ? "◆" : (p.nickType === "h" ? "◇" : ""),
@@ -2156,7 +2157,10 @@ NavigationPane {
                                                     multiline: true
                                                     leftMargin: 10
                                                     bottomMargin: 0
-                                                    textStyle.color: Color.create("#f2f2f4")
+                                                    // 이미 본 글은 웹사이트처럼 보라색
+                                                    textStyle.color: ListItemData.read
+                                                            ? Color.create("#a071d8")
+                                                            : Color.create("#f2f2f4")
                                                     textStyle.base: SystemDefaults.TextStyles.SubtitleText
                                                     layoutProperties: StackLayoutProperties {
                                                         spaceQuota: 1
@@ -2232,6 +2236,12 @@ NavigationPane {
                             ]
                             onTriggered: {
                                 var item = dataModel.data(indexPath)
+                                // 본 글 표시(보라색) — 기록 후 해당 행만 갱신
+                                if (! item.read) {
+                                    dcClient.markPostRead(gPage.galleryId, item.no)
+                                    item.read = true
+                                    gPostModel.updateItem(indexPath, item)
+                                }
                                 nav.openArticle(gPage.galleryId, gPage.galleryName, item.no, item.title)
                             }
                         }
@@ -2432,6 +2442,13 @@ NavigationPane {
                     for (i = 0; i < images.length; i++) {
                         dcClient.fetchImage(images[i].key, images[i].url, referer)
                     }
+                    // 댓글 디시콘도 같은 이미지 파이프라인으로 받아온다
+                    for (i = 0; i < shown; i++) {
+                        if (comments[i].dcconKey && comments[i].dcconUrl) {
+                            dcClient.fetchImage(comments[i].dcconKey,
+                                    comments[i].dcconUrl, referer)
+                        }
+                    }
                 }
 
                 function onArticleError(message) {
@@ -2443,6 +2460,17 @@ NavigationPane {
                 }
 
                 function setImage(key, path, width, height) {
+                    // 댓글 디시콘 (키 접두사 cmt)
+                    if (key.indexOf("cmt") === 0) {
+                        for (var j = 0; j < aCommentBox.count(); j++) {
+                            var cc = aCommentBox.at(j)
+                            if (cc.dcconKey === key) {
+                                cc.showDccon(path, width, height)
+                                return
+                            }
+                        }
+                        return
+                    }
                     for (var i = 0; i < aBodyBox.count(); i++) {
                         var child = aBodyBox.at(i)
                         if (child.objectName === "imgseg" && child.imgKey === key) {
@@ -2453,6 +2481,16 @@ NavigationPane {
                 }
 
                 function setGif(key, htmlPath, mediaPath, width, height) {
+                    if (key.indexOf("cmt") === 0) {
+                        for (var j = 0; j < aCommentBox.count(); j++) {
+                            var cc = aCommentBox.at(j)
+                            if (cc.dcconKey === key) {
+                                cc.showDcconGif(htmlPath, width, height)
+                                return
+                            }
+                        }
+                        return
+                    }
                     for (var i = 0; i < aBodyBox.count(); i++) {
                         var child = aBodyBox.at(i)
                         if (child.objectName === "imgseg" && child.imgKey === key) {
@@ -2922,6 +2960,8 @@ NavigationPane {
                             property int depth: 0
                             property string commentNo: ""
                             property bool deletable: false
+                            property string dcconKey: ""
+                            property string dcconAlt: ""
                             horizontalAlignment: HorizontalAlignment.Fill
                             leftPadding: depth > 0 ? 40 : 0
                             topPadding: 12
@@ -2969,8 +3009,36 @@ NavigationPane {
                                 id: cMemo
                                 multiline: true
                                 topMargin: 2
+                                visible: text.length > 0
                                 textStyle.color: Color.create("#dcdce2")
                                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                            }
+
+                            // 디시콘: 로드 전엔 대체 텍스트, 로드되면 그림으로 교체
+                            Label {
+                                id: cDcconWait
+                                text: cItem.dcconAlt.length > 0
+                                        ? "[디시콘 " + cItem.dcconAlt + "]" : "[디시콘]"
+                                visible: cItem.dcconKey.length > 0 && ! cDccon.visible
+                                topMargin: 2
+                                textStyle.color: Color.create("#6b6b74")
+                                textStyle.base: SystemDefaults.TextStyles.SubtitleText
+                            }
+
+                            ImageView {
+                                id: cDccon
+                                visible: false
+                                topMargin: 4
+                                scalingMethod: ScalingMethod.AspectFit
+                            }
+
+                            // 움직이는 디시콘(GIF)은 ImageView가 못 그리므로 웹뷰로.
+                            // 터치는 막아 댓글 목록 스크롤을 방해하지 않게 한다.
+                            WebView {
+                                id: cDcconGif
+                                visible: false
+                                topMargin: 4
+                                touchPropagationMode: TouchPropagationMode.None
                             }
 
                             Container {
@@ -2987,6 +3055,33 @@ NavigationPane {
                                 cNick.text = (depth === 1 ? "↳ " : "") + (d.name || "익명")
                                 cDate.text = d.date || ""
                                 cMemo.text = d.memo || ""
+                                dcconKey = d.dcconKey || ""
+                                dcconAlt = d.dcconAlt || ""
+                            }
+
+                            // 디시콘은 원본이 커도 이모티콘 크기로 (최대 260px)
+                            function dcconSize(w, h) {
+                                if (w > 0 && h > 0) {
+                                    var sc = Math.min(260 / w, 260 / h, 1)
+                                    return { w: Math.round(w * sc), h: Math.round(h * sc) }
+                                }
+                                return { w: 260, h: 260 }
+                            }
+
+                            function showDccon(path, w, h) {
+                                var s = dcconSize(w, h)
+                                cDccon.preferredWidth = s.w
+                                cDccon.preferredHeight = s.h
+                                cDccon.imageSource = "file://" + path
+                                cDccon.visible = true
+                            }
+
+                            function showDcconGif(htmlPath, w, h) {
+                                var s = dcconSize(w, h)
+                                cDcconGif.preferredWidth = s.w
+                                cDcconGif.preferredHeight = s.h
+                                cDcconGif.url = "file://" + htmlPath
+                                cDcconGif.visible = true
                             }
                         }
                     },

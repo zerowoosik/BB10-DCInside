@@ -106,6 +106,39 @@ DcClient::DcClient(QObject *parent) :
         m_invokeManager(0)
 {
     m_network.setCookieJar(new QNetworkCookieJar(this));
+
+    // 읽은 글 목록: 목록 렌더링마다 조회하므로 메모리에 올려두고 쓴다.
+    QSettings settings;
+    const QStringList read = settings.value("read/posts").toStringList();
+    for (int i = 0; i < read.size(); ++i) {
+        m_readPosts.insert(read.at(i));
+    }
+    m_readOrder = read;
+}
+
+bool DcClient::isPostRead(const QString &id, const QString &no) const
+{
+    return m_readPosts.contains(id + "/" + no);
+}
+
+void DcClient::markPostRead(const QString &id, const QString &no)
+{
+    if (id.isEmpty() || no.isEmpty()) {
+        return;
+    }
+    const QString key = id + "/" + no;
+    if (m_readPosts.contains(key)) {
+        return;
+    }
+    m_readPosts.insert(key);
+    m_readOrder.append(key);
+    // 무한정 쌓이지 않게 오래된 것부터 버린다.
+    const int kMaxReadPosts = 3000;
+    while (m_readOrder.size() > kMaxReadPosts) {
+        m_readPosts.remove(m_readOrder.takeFirst());
+    }
+    QSettings settings;
+    settings.setValue("read/posts", m_readOrder);
 }
 
 void DcClient::fetchImage(const QString &key, const QString &url, const QString &referer)

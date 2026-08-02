@@ -1084,14 +1084,21 @@ function __dcAgentMain() {
             c.guest = row.getAttribute("data-type") === "2" ? 1 : 0;
             var p = q(row, "p.txt");
             c.memo = p ? blockText(p) : "";
-            if (!c.memo) {
-                if (q(row, "p.txt img.written_dccon")) {
-                    c.memo = "[디시콘]";
-                } else if (q(row, "p.txt img")) {
-                    c.memo = "[이미지]";
-                } else {
-                    c.memo = "[내용 없음]";
+            // 디시콘(이미지 이모티콘)은 lazy 로딩이라 실제 URL이 data-original에
+            // 있다. 본문 이미지와 같은 방식으로 받아서 그림으로 보여준다.
+            var dcon = q(row, "p.txt img.written_dccon") || q(row, "p.txt img");
+            if (dcon) {
+                var du = dcon.getAttribute("data-original")
+                        || dcon.getAttribute("src") || "";
+                if (du.indexOf("http") === 0 && du.indexOf("dccon_loading") < 0) {
+                    c.dcconKey = "cmt" + comments.length;
+                    c.dcconUrl = du;
+                    c.dcconAlt = dcon.getAttribute("alt")
+                            || dcon.getAttribute("title") || "";
                 }
+            }
+            if (!c.memo && !c.dcconUrl) {
+                c.memo = q(row, "p.txt img") ? "[이미지]" : "[내용 없음]";
             }
             if (c.name || c.memo) {
                 comments.push(c);

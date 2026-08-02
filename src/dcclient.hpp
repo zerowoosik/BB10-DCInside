@@ -2,6 +2,8 @@
 #define DCCLIENT_HPP_
 
 #include <QObject>
+#include <QSet>
+#include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QNetworkAccessManager>
@@ -34,6 +36,8 @@ public:
     Q_INVOKABLE void clearRecentGalleries();
     Q_INVOKABLE void openInBrowser(const QString &url);
     Q_INVOKABLE void openVideo(const QString &path);
+    Q_INVOKABLE bool isPostRead(const QString &id, const QString &no) const;
+    Q_INVOKABLE void markPostRead(const QString &id, const QString &no);
     Q_INVOKABLE QString mainWindowGroupId() const;
     Q_INVOKABLE QString lastCommentNick() const;
     Q_INVOKABLE void saveCommentNick(const QString &nick);
@@ -101,6 +105,8 @@ private:
     QString m_pendingPostNo;
     QString m_pendingPostTitle;
     QVariantMap m_pendingArticle;
+    QSet<QString> m_readPosts;
+    QStringList m_readOrder;
 };
 
 #endif

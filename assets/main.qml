@@ -2302,6 +2302,7 @@ NavigationPane {
                 property string lastNick: ""
                 property string lastPw: ""
                 property bool delBusy: false
+                property int gifDcconCount: 0
                 property string delTargetNo: ""
                 property bool postDelBusy: false
                 property int recCount: 0
@@ -2328,6 +2329,7 @@ NavigationPane {
                     errorText = ""
                     aBodyBox.removeAll()
                     aCommentBox.removeAll()
+                    gifDcconCount = 0
                     aMeta.text = ""
                     aStats.text = ""
                     recCaptchaVisible = false
@@ -2484,10 +2486,16 @@ NavigationPane {
 
                 function setGif(key, htmlPath, mediaPath, width, height) {
                     if (key.indexOf("cmt") === 0) {
+                        // 움짤 디시콘은 WebView가 필요해 비싸다 → 한 글에 몇 개까지만
+                        // 움직이게 하고 나머지는 이름 텍스트로 둔다.
+                        if (gifDcconCount >= 6) {
+                            return
+                        }
                         for (var j = 0; j < aCommentBox.count(); j++) {
                             var cc = aCommentBox.at(j)
                             if (cc.dcconKey === key) {
                                 cc.showDcconGif(htmlPath, width, height)
+                                gifDcconCount = gifDcconCount + 1
                                 return
                             }
                         }
@@ -2964,6 +2972,17 @@ NavigationPane {
                             property bool deletable: false
                             property string dcconKey: ""
                             property string dcconAlt: ""
+                            property bool gifShown: false
+
+                            attachedObjects: [
+                                ComponentDefinition {
+                                    id: dcconGifDef
+                                    WebView {
+                                        topMargin: 4
+                                        touchPropagationMode: TouchPropagationMode.None
+                                    }
+                                }
+                            ]
                             horizontalAlignment: HorizontalAlignment.Fill
                             leftPadding: depth > 0 ? 40 : 0
                             topPadding: 12
@@ -3022,6 +3041,7 @@ NavigationPane {
                                 text: cItem.dcconAlt.length > 0
                                         ? "[디시콘 " + cItem.dcconAlt + "]" : "[디시콘]"
                                 visible: cItem.dcconKey.length > 0 && ! cDccon.visible
+                                        && ! cItem.gifShown
                                 topMargin: 2
                                 textStyle.color: Color.create("#6b6b74")
                                 textStyle.base: SystemDefaults.TextStyles.SubtitleText
@@ -3034,13 +3054,12 @@ NavigationPane {
                                 scalingMethod: ScalingMethod.AspectFit
                             }
 
-                            // 움직이는 디시콘(GIF)은 ImageView가 못 그리므로 웹뷰로.
-                            // 터치는 막아 댓글 목록 스크롤을 방해하지 않게 한다.
-                            WebView {
-                                id: cDcconGif
-                                visible: false
-                                topMargin: 4
-                                touchPropagationMode: TouchPropagationMode.None
+                            // 움직이는 디시콘(GIF)용 자리. WebView는 매우 무거워서
+                            // (댓글 수만큼 만들면 웹킷이 죽는다) GIF가 실제로 도착한
+                            // 댓글에만 그때 만들어 넣는다.
+                            Container {
+                                id: cDcconHolder
+                                horizontalAlignment: HorizontalAlignment.Left
                             }
 
                             Container {
@@ -3079,11 +3098,19 @@ NavigationPane {
                             }
 
                             function showDcconGif(htmlPath, w, h) {
+                                if (cDcconHolder.count() > 0) {
+                                    return
+                                }
                                 var s = dcconSize(w, h)
-                                cDcconGif.preferredWidth = s.w
-                                cDcconGif.preferredHeight = s.h
-                                cDcconGif.url = "file://" + htmlPath
-                                cDcconGif.visible = true
+                                var gv = dcconGifDef.createObject()
+                                if (! gv) {
+                                    return
+                                }
+                                gv.preferredWidth = s.w
+                                gv.preferredHeight = s.h
+                                gv.url = "file://" + htmlPath
+                                cDcconHolder.add(gv)
+                                gifShown = true
                             }
                         }
                     },

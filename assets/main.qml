@@ -2236,11 +2236,13 @@ NavigationPane {
                             ]
                             onTriggered: {
                                 var item = dataModel.data(indexPath)
-                                // 본 글 표시(보라색) — 기록 후 해당 행만 갱신
+                                // 본 글 표시(보라색) — 기록 후 해당 행만 갱신.
+                                // ArrayDataModel엔 updateItem이 없다(GroupDataModel 전용)
+                                // → replace(정수 인덱스, 값)를 써야 한다.
                                 if (! item.read) {
                                     dcClient.markPostRead(gPage.galleryId, item.no)
                                     item.read = true
-                                    gPostModel.updateItem(indexPath, item)
+                                    gPostModel.replace(indexPath[0], item)
                                 }
                                 nav.openArticle(gPage.galleryId, gPage.galleryName, item.no, item.title)
                             }
